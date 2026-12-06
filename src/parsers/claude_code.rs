@@ -233,18 +233,17 @@ fn clean_claude_text(raw: &str, role: Role) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if role == Role::User {
-        if trimmed.starts_with("<command-name>")
+    if role == Role::User
+        && (trimmed.starts_with("<command-name>")
             || trimmed.starts_with("<local-command-")
             || trimmed.starts_with("<task-notification>")
             || trimmed.starts_with("<bash-input>")
             || trimmed.starts_with("<bash-stdout>")
             || trimmed.starts_with("<bash-stderr>")
             || trimmed == "[Request interrupted by user]"
-            || trimmed == "[Request interrupted by user for tool use]"
-        {
-            return String::new();
-        }
+            || trimmed == "[Request interrupted by user for tool use]")
+    {
+        return String::new();
     }
     strip_injected_system_blocks(trimmed)
 }

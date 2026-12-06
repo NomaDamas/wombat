@@ -351,13 +351,12 @@ pub fn run_index(cfg: &RuntimeConfig, full: bool) -> Result<IndexReport> {
     let ms = cfg.minsync_config();
     let sync_res = ms.sync(full, true)?;
     let mut report = IndexReport::from(sync_res);
-    if report.chunk_count == 0 {
-        if let Ok(cat) = Catalog::open(&cfg.catalog_path)
-            && let Ok((_, turns)) = cat.count_sessions_and_turns()
-        {
-            report.chunk_count = turns;
-            report.candidate_chunks = turns;
-        }
+    if report.chunk_count == 0
+        && let Ok(cat) = Catalog::open(&cfg.catalog_path)
+        && let Ok((_, turns)) = cat.count_sessions_and_turns()
+    {
+        report.chunk_count = turns;
+        report.candidate_chunks = turns;
     }
     Ok(report)
 }
