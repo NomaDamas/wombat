@@ -11,10 +11,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover Gemini CLI chat logs: `<gemini_home>/tmp/<project>/chats/session-*.jsonl`.
-///
-/// A root may be `~/.gemini`, its `tmp/` dir, one `tmp/<project>` dir, or a `chats/` dir.
-/// The pre-JSONL `session-*.json` snapshots are not read.
 pub fn discover(root: &Path, _opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for chats in chats_dirs(root) {
@@ -78,7 +74,6 @@ fn chats_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// One logical message after replaying the log, with the source line of its latest record.
 struct Msg {
     id: String,
     record: Value,
@@ -94,9 +89,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
     let mut directories: Vec<String> = Vec::new();
     let mut msgs: Vec<Msg> = Vec::new();
 
-    // Replays the chat log the way Gemini CLI itself does (chatRecordingService): message
-    // records append/replace by id, `$patch` edits or removes messages, `$rewindTo` drops a
-    // message and everything after it, and `$set.messages` replaces the whole list.
     for (idx, line_res) in reader.lines().enumerate() {
         let line_no = (idx + 1) as u64;
         let Ok(line) = line_res else {
@@ -169,7 +161,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
         let role = match m.record.get("type").and_then(Value::as_str) {
             Some("user") => Role::User,
             Some("gemini") => Role::Assistant,
-            // info / error / warning are CLI notices, not dialogue.
             _ => continue,
         };
         let mut text = content_text(m.record.get("content"));
@@ -300,7 +291,6 @@ fn apply_patch(msgs: &mut Vec<Msg>, patch: &Value, line: u64) {
     }
 }
 
-/// User-visible text of a message: a plain string, or the `text` parts of a part list.
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => s.clone(),
@@ -313,8 +303,6 @@ fn content_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Mirrors Gemini CLI's own `isIgnoredUserContent`: empty input, slash/`?` commands, and the
-/// injected session/hook context are not user dialogue.
 fn is_ignored_user_text(text: &str) -> bool {
     let t = text.trim();
     t.is_empty()

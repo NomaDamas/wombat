@@ -133,15 +133,11 @@ impl Role {
     }
 }
 
-/// Stable pointer into the original session trace for one dialogue turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SourceOffset {
-    /// 1-based inclusive line range in a plain or zstd-compressed JSONL file.
     Lines { start_line: u64, end_line: u64 },
-    /// Byte span in a plain file.
     Bytes { start_byte: u64, end_byte: u64 },
-    /// Stable record / message / bubble identifier in a SQLite or document store.
     Item { item_id: String },
 }
 
@@ -208,17 +204,11 @@ pub struct Turn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedSession {
     pub agent: AgentKind,
-    /// Globally unambiguous session identifier (`session_id` within an agent).
     pub session_id: String,
-    /// Exact source trace path (for DB-backed stores, `<db_path>#<id>`).
     pub source_path: String,
-    /// Working directory when recorded by the session header.
     pub cwd: Option<String>,
-    /// Session creation timestamp (RFC3339 UTC) — immutable once recorded.
     pub started_at: Option<String>,
-    /// Volatile latest timestamp — stored in catalog only, NEVER in mirror body.
     pub ended_at: Option<String>,
-    /// Volatile display title — stored in catalog only, NEVER in mirror body.
     pub title: Option<String>,
     pub is_subagent: bool,
     pub parent_session_id: Option<String>,
@@ -230,7 +220,6 @@ impl ParsedSession {
         format!("{}:{}", self.agent.as_str(), self.session_id)
     }
 
-    /// Derive a display title for catalog/search output without putting volatile text in mirror files.
     pub fn display_title(&self) -> String {
         if let Some(t) = self
             .title
@@ -251,19 +240,13 @@ impl ParsedSession {
     }
 }
 
-/// Discovered candidate source item prior to full parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceCandidate {
     pub agent: AgentKind,
-    /// Stage item key: relative-safe, unique across all agents, e.g. `codex/<hash>/<name>`.
     pub item_key: String,
-    /// Version token that changes whenever the source session changes.
     pub version: String,
-    /// Display/trace path (`path` or `db_path#id`).
     pub source_path: String,
-    /// Underlying filesystem path used to open the source.
     pub fs_path: PathBuf,
-    /// Optional inner id for multi-session SQLite stores.
     pub inner_id: Option<String>,
 }
 
@@ -312,9 +295,6 @@ pub fn is_ephemeral_temp_cwd(cwd: &str) -> bool {
         || is_autorag_workspace(p)
 }
 
-/// AutoRAG runs its own librarian agents in `<home>/.autorag/workspace` and its benchmark
-/// harness in `<repo>/.bench/ws-*` (or `.bench-ws-*`); those sessions are machine-issued
-/// prompts, not conversations with the user.
 fn is_autorag_workspace(p: &str) -> bool {
     p.ends_with("/.autorag/workspace")
         || p.contains("/.autorag/workspace/")

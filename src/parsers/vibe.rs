@@ -7,12 +7,6 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Discover Mistral Vibe sessions in its unified session store:
-/// `<vibe_home>/logs/session/unified/<session-id>/`.
-///
-/// A store is `CURRENT` (-> generation) + `generations/<g>/manifest.json` + content-addressed
-/// `chunks/<sha256>.json`. A root may be `~/.vibe` (or `$VIBE_HOME`), its `logs/`,
-/// `logs/session/`, the `unified/` dir, or a single session dir.
 pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for store in store_dirs(root) {
@@ -38,7 +32,6 @@ pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>
                 short_sha256(&store.to_string_lossy()),
                 safe_component(&sid, 120)
             ),
-            // The generation id (and its snapshot sequence) changes on every committed write.
             version: format!("vibe:{}:{}", cur.generation, cur.snapshot_sequence),
             source_path: store.to_string_lossy().into_owned(),
             fs_path: store,
@@ -96,8 +89,6 @@ fn store_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The checkpoint's conversation: `history` entries `{message: {role, content}, source, turn_index}`
-/// concatenated across the checkpoint's chunks, in order.
 fn load_history(store: &Path) -> Result<Vec<Value>> {
     let cur = read_current(store).context("vibe store has no readable CURRENT")?;
     let gen_dir = store.join("generations").join(&cur.generation);
@@ -112,7 +103,6 @@ fn load_history(store: &Path) -> Result<Vec<Value>> {
         .context("manifest has no checkpoint chunks")?;
     let mut out = Vec::new();
     for digest in chunks.iter().filter_map(Value::as_str) {
-        // Chunk ids are lowercase hex digests; refuse anything that could leave the chunk dir.
         if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
@@ -158,7 +148,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
         let role = match msg.get("role").and_then(Value::as_str) {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
-            // system prompt and tool results are not dialogue
             _ => continue,
         };
         push_turn_dedup(
@@ -206,7 +195,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }))
 }
 
-/// `2026-11-13T14:15:51.772000+00:00` -> `2026-11-13T14:15:51.772Z`.
 fn normalize_rfc3339(raw: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(raw)
         .map(|dt| {
@@ -216,7 +204,6 @@ fn normalize_rfc3339(raw: &str) -> String {
         .unwrap_or_else(|_| raw.to_string())
 }
 
-/// Visible text: only `text` parts (`reasoning`, `tool_call`, images are dropped).
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => strip_injected_system_blocks(s),
@@ -232,8 +219,6 @@ fn content_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Raw checkpoint entries behind a turn: its own entry plus, for an assistant reply, the
-/// tool-call / tool entries since the previous dialogue message.
 pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     let history = load_history(Path::new(source_path))?;
     let idx: usize = item_id.parse().context("vibe item id is not a number")?;

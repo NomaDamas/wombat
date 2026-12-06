@@ -11,9 +11,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover CodeBuddy Code sessions: `<config_dir>/projects/<encoded-cwd>/<session-id>.jsonl`.
-///
-/// A root may be `~/.codebuddy` (or `$CODEBUDDY_CONFIG_DIR`) or its `projects/` dir.
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let projects = if root.join("projects").is_dir() {
         root.join("projects")
@@ -90,8 +87,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
             started_at.get_or_insert_with(|| t.clone());
             ended_at = Some(t.clone());
         }
-        // Only `message` records are dialogue. function_call / function_call_result /
-        // file-history-snapshot / session-meta / summary / turn-metrics are skipped.
         if v.get("type").and_then(Value::as_str) != Some("message") {
             continue;
         }
@@ -145,7 +140,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
     }))
 }
 
-/// `timestamp` is epoch milliseconds, stored as a string (or a number).
 fn timestamp_to_rfc3339(v: &Value) -> Option<String> {
     let ms = v
         .as_str()
@@ -154,8 +148,6 @@ fn timestamp_to_rfc3339(v: &Value) -> Option<String> {
     ms_to_rfc3339(ms)
 }
 
-/// Visible text: a plain string, or only `input_text` / `output_text` / `text` parts
-/// (`reasoning`, images and other part types are dropped).
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => strip_injected_system_blocks(s),

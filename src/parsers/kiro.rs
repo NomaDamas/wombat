@@ -11,17 +11,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover Kiro CLI sessions under `~/.kiro` (or `$KIRO_HOME`).
-///
-/// * **V3 (KAS) engine**, the default for interactive chat:
-///   `sessions/<workspace-hash>/sess_<id>/{session.json,messages.jsonl}`.
-///   Subagent runs are *not* separate sessions: their transcript is
-///   `sess_<id>/sub-executions/<sub-session-id>.jsonl`, which is only trace material.
-/// * **V2 engine** (`--v2`, and what headless `--no-interactive` used on the machine it was
-///   confirmed on): `sessions/cli/<id>.json` (metadata) + `<id>.jsonl` (records).
-///
-/// A root may be the Kiro home, its `sessions/` dir, one workspace dir, `sessions/cli/`, or a
-/// single `sess_<id>` dir.
 pub fn discover(root: &Path, _opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for dir in session_dirs(root) {
@@ -32,7 +21,6 @@ pub fn discover(root: &Path, _opts: &ParseOptions) -> Result<Vec<SourceCandidate
         let Ok(version) = file_version_token(&log) else {
             continue;
         };
-        // Include session.json in the version: a rename or a status change must reparse.
         let meta_ver = file_version_token(&dir.join("session.json")).unwrap_or_default();
         out.push(SourceCandidate {
             agent: AgentKind::Kiro,
@@ -71,7 +59,6 @@ fn is_session_dir(p: &Path) -> bool {
         && p.join("messages.jsonl").is_file()
 }
 
-/// Every `sess_*` dir reachable from `root`.
 fn session_dirs(root: &Path) -> Vec<PathBuf> {
     if is_session_dir(root) {
         return vec![root.to_path_buf()];
@@ -82,7 +69,6 @@ fn session_dirs(root: &Path) -> Vec<PathBuf> {
         root.to_path_buf()
     };
     let mut out = Vec::new();
-    // `sessions/<workspace>/sess_*` or the workspace dir itself.
     let mut candidates = vec![sessions.clone()];
     if let Ok(rd) = std::fs::read_dir(&sessions) {
         let mut ws: Vec<PathBuf> = rd
@@ -140,10 +126,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// V3
-// ---------------------------------------------------------------------------------------------
-
 fn parse_v3(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<ParseOutcome> {
     let path = &candidate.fs_path;
     let dir = path.parent().context("kiro messages.jsonl has no parent")?;
@@ -186,15 +168,11 @@ fn parse_v3(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<ParseOut
         };
         let role = match payload.get("type").and_then(Value::as_str) {
             Some("user") => Role::User,
-            // `assistant` records are `Say` (visible text) or `Reasoning` (placeholder "..."
-            // plus a signature blob); only `Say` is dialogue.
             Some("assistant")
                 if payload.get("operationType").and_then(Value::as_str) == Some("Say") =>
             {
                 Role::Assistant
             }
-            // agent_note (injected <session_context>), tool_call / tool_result, sub_agent_*,
-            // session_metadata, usage_summary, session_event, turn_start/end, session_start …
             _ => continue,
         };
         let text = payload
@@ -238,10 +216,6 @@ fn parse_v3(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<ParseOut
     }))
 }
 
-// ---------------------------------------------------------------------------------------------
-// V2
-// ---------------------------------------------------------------------------------------------
-
 fn parse_v2(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
     let meta: Value = std::fs::read_to_string(path.with_extension("json"))
         .ok()
@@ -275,7 +249,6 @@ fn parse_v2(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
         let role = match v.get("kind").and_then(Value::as_str) {
             Some("Prompt") => Role::User,
             Some("AssistantMessage") => Role::Assistant,
-            // ToolResults and anything else is not dialogue
             _ => continue,
         };
         let text = v
@@ -285,7 +258,6 @@ fn parse_v2(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
             .map(|blocks| {
                 blocks
                     .iter()
-                    // `thinking` blocks carry redacted reasoning bytes; `toolUse` has no text
                     .filter(|b| b.get("kind").and_then(Value::as_str) == Some("text"))
                     .filter_map(|b| b.get("data").and_then(Value::as_str))
                     .map(strip_injected_system_blocks)
@@ -325,8 +297,6 @@ fn parse_v2(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
         title: s("title")
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty()),
-        // `session_created_reason: "subagent"` is what headless `--no-interactive` runs record,
-        // so it does not identify a subagent; it is deliberately not used.
         is_subagent: false,
         parent_session_id: None,
         turns,

@@ -12,11 +12,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Discover Crush (Charm) sessions.
-///
-/// Crush keeps one SQLite DB per project (`<project>/.crush/crush.db`) and a shared index of
-/// projects in `<xdg-data>/crush/projects.json`. A root may be that data dir (or its
-/// `projects.json`), a project dir, a `.crush` dir, or a `crush.db` file.
 pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     let mut seen_dbs: HashSet<PathBuf> = HashSet::new();
@@ -30,7 +25,6 @@ pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>
     Ok(out)
 }
 
-/// `(crush.db path, project dir if known)` pairs reachable from `root`.
 fn db_files(root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
     if root.is_file() {
         return match root.file_name().and_then(|s| s.to_str()) {
@@ -54,7 +48,6 @@ fn db_files(root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
 }
 
 fn project_of_db(db: &Path) -> Option<PathBuf> {
-    // <project>/.crush/crush.db
     let dir = db.parent()?;
     (dir.file_name().and_then(|s| s.to_str()) == Some(".crush"))
         .then(|| dir.parent().map(Path::to_path_buf))
@@ -118,7 +111,6 @@ fn discover_db(
         {
             continue;
         }
-        // Project directory is recorded in the candidate path suffix `#<sid>` plus the db location.
         let _ = project;
         out.push(SourceCandidate {
             agent: AgentKind::Crush,
@@ -156,7 +148,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     if is_subagent && !opts.include_subagents {
         return Ok(ParseOutcome::Skipped { reason: "subagent" });
     }
-    // The project is the directory that holds `.crush/`.
     let cwd = project_of_db(db_path).map(|p| p.to_string_lossy().into_owned());
     if !opts.include_ephemeral
         && let Some(c) = cwd.as_deref()
@@ -215,8 +206,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }))
 }
 
-/// Visible text of a message: only `{"type":"text"}` parts. `reasoning`, `tool_call`,
-/// `tool_result`, `binary` and `finish` parts are not dialogue.
 fn text_of_parts(parts_json: &str) -> String {
     let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(parts_json) else {
         return String::new();
@@ -231,8 +220,6 @@ fn text_of_parts(parts_json: &str) -> String {
         .join("\n\n")
 }
 
-/// Raw records behind a turn: the message itself plus, for an assistant reply, the
-/// tool-use/tool messages since the previous user/assistant text message.
 pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     let (db_str, sid) = source_path
         .rsplit_once('#')
@@ -243,8 +230,6 @@ pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
         params![sid, item_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    // `created_at` has one-second resolution, so a prompt and its reply usually tie; the
-    // insertion order (`rowid`) is the reliable ordering.
     let lower: i64 = if role == "assistant" {
         conn.query_row(
             "SELECT COALESCE(MAX(rowid), 0) FROM messages

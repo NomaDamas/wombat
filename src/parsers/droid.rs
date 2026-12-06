@@ -10,10 +10,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover Droid (Factory) sessions: `<factory_home>/sessions/<encoded-cwd>/<session-id>.jsonl`.
-///
-/// A root may be `~/.factory` (or `$FACTORY_HOME`), its `sessions/` dir, or one project dir.
-/// Sibling `<id>.settings.json` (and `.bak`) files are metadata, not sessions.
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for dir in project_dirs(root) {
@@ -120,8 +116,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
                     _ => continue,
                 };
                 let id = v.get("id").and_then(Value::as_str).unwrap_or("");
-                // Droid stores harness-written messages with the *user* role; they are marked by
-                // their ids (`context-…` tool catalog, `__internal__…` reminders).
                 if role == Role::User && is_injected_id(id) {
                     continue;
                 }
@@ -181,14 +175,12 @@ fn is_injected_id(id: &str) -> bool {
     id.starts_with("context-") || id.starts_with("__internal__")
 }
 
-/// Harness notices Droid sends as user messages without a recognizable id.
 fn is_injected_text(text: &str) -> bool {
     let t = text.trim_start();
     t.starts_with("<system-reminder>") && t.trim_end().ends_with("</system-reminder>")
         || t.starts_with("Custom model \"") && t.contains("does not map to a built-in model")
 }
 
-/// Visible text: a plain string, or only `text` parts (`thinking`, `tool_use`, `tool_result` dropped).
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => strip_injected_system_blocks(s),

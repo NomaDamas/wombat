@@ -231,7 +231,6 @@ impl RuntimeConfig {
             base
         };
 
-        // Ensure deterministic ordering of roots.
         roots.codex.sort();
         roots.claude_code.sort();
         roots.opencode.sort();

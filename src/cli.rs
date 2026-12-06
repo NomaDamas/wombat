@@ -340,7 +340,6 @@ pub fn run(cli: Cli) -> Result<()> {
                 },
             )?;
             if cli.json {
-                // Bare JSON array for direct compatibility with AutoRAG's CLI datasource normalizers.
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else if hits.is_empty() {
                 println!("No matches found.");

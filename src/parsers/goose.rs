@@ -10,10 +10,6 @@ use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Discover Goose sessions in `<goose data dir>/sessions/sessions.db` (SQLite, WAL-safe).
-///
-/// A root may be the data dir (`~/.local/share/goose`, or `$GOOSE_PATH_ROOT/data`), its
-/// `sessions/` dir, or the `sessions.db` file.
 pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     let Some(db) = find_db(root) else {
         return Ok(Vec::new());
@@ -154,7 +150,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     for row in rows {
         let (id, role, content, ts, metadata) = row?;
         let meta: Value = serde_json::from_str(&metadata).unwrap_or(Value::Null);
-        // Goose injects `<turn-context>` as an extra, user-invisible user message.
         if meta.get("userVisible").and_then(Value::as_bool) == Some(false)
             || meta.get("turnContext").and_then(Value::as_bool) == Some(true)
         {
@@ -194,14 +189,11 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }))
 }
 
-/// `2026-11-13 14:21:54` (UTC, as SQLite `CURRENT_TIMESTAMP`) -> RFC 3339.
 fn sqlite_ts(raw: &str) -> Option<String> {
     let naive = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok()?;
     crate::model::ms_to_rfc3339(naive.and_utc().timestamp_millis())
 }
 
-/// Visible text of a message: only `text` blocks (`thinking`, `toolRequest`, `toolResponse`,
-/// images and other block types are dropped).
 fn text_of(content_json: &str) -> String {
     let Ok(Value::Array(blocks)) = serde_json::from_str::<Value>(content_json) else {
         return String::new();
@@ -216,8 +208,6 @@ fn text_of(content_json: &str) -> String {
         .join("\n\n")
 }
 
-/// Raw rows behind a turn: its own row plus, for an assistant reply, the tool-request /
-/// tool-response / invisible rows since the previous visible dialogue row.
 pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     let (db_str, sid) = source_path
         .rsplit_once('#')

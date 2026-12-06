@@ -291,7 +291,6 @@ fn locate_turn_by_line(spans: &[MirrorTurnSpan], line_number: usize) -> Option<&
     {
         return Some(exact);
     }
-    // Header lines before Turn 1 fall back to Turn 1; lines past the last span map to the last span.
     spans
         .iter()
         .rev()

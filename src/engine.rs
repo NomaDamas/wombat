@@ -42,7 +42,6 @@ pub struct SyncReport {
     pub deleted: usize,
     pub failed: usize,
     pub total_sessions: usize,
-    /// Alias matching AutoRAG lazykatok `total_messages` normalization.
     pub total_messages: usize,
     pub indexed: Option<IndexReport>,
 }
@@ -96,9 +95,7 @@ pub struct SearchHit {
     pub session_id: String,
     pub catalog_key: String,
     pub title: String,
-    /// Alias consumed by AutoRAG chat datasource metadata (`chat_name`).
     pub chat_name: String,
-    /// Alias consumed by AutoRAG chat datasource metadata (`sender_nickname`).
     pub sender_nickname: String,
     pub source_path: String,
     pub mirror_path: String,
@@ -214,8 +211,6 @@ pub fn run_sync(cfg: &RuntimeConfig, opts: &SyncOptions) -> Result<SyncReport> {
     let mut catalog = Catalog::open(&cfg.catalog_path)?;
     let mut stage = ms.open_stage_session()?;
 
-    // An `--agent` scoped run only discovers some agents; keys the stage already holds for the
-    // others (including skipped ones, which the catalog never sees) must be preserved, not deleted.
     let unknown_preserved: Vec<String> = match opts.agents.as_deref() {
         Some(included) => {
             let scope_prefixes: Vec<String> = included
@@ -273,7 +268,6 @@ pub fn run_sync(cfg: &RuntimeConfig, opts: &SyncOptions) -> Result<SyncReport> {
                                     && abs_out.is_file()
                         );
 
-                        // If a session's relative path ever changed, unlink the stale file.
                         if let Some((prev_rel, _)) = &prev
                             && prev_rel != &rendered.relative_path
                         {
@@ -358,7 +352,6 @@ pub fn run_index(cfg: &RuntimeConfig, full: bool) -> Result<IndexReport> {
     let sync_res = ms.sync(full, true)?;
     let mut report = IndexReport::from(sync_res);
     if report.chunk_count == 0 {
-        // When already_up_to_date, report total turns as proxy non-zero chunk count for AutoRAG.
         if let Ok(cat) = Catalog::open(&cfg.catalog_path)
             && let Ok((_, turns)) = cat.count_sessions_and_turns()
         {
@@ -658,7 +651,6 @@ pub fn run_trace(
         )?;
         (Some(t_idx), Some(turn.source_offset.clone()), raw)
     } else if let (Some(first), Some(last)) = (turns.first(), turns.last()) {
-        // Span across entire session if line-based, else concatenate turn items.
         match (&first.source_offset, &last.source_offset) {
             (SourceOffset::Lines { start_line, .. }, SourceOffset::Lines { end_line, .. }) => {
                 let span = SourceOffset::Lines {
