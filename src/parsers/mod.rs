@@ -69,86 +69,71 @@ impl SourceRoots {
             .map(PathBuf::from);
         let mut roots = Self::default();
         if let Some(h) = &home {
-            // Codex
             let codex_home = std::env::var_os("CODEX_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".codex"));
             push_if_exists(&mut roots.codex, codex_home.join("sessions"));
             push_if_exists(&mut roots.codex, codex_home.join("archived_sessions"));
 
-            // Claude Code
             let claude_home = std::env::var_os("CLAUDE_CONFIG_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".claude"));
             push_if_exists(&mut roots.claude_code, claude_home.join("projects"));
 
-            // OpenCode
             let oc_dir = std::env::var_os("XDG_DATA_HOME")
                 .map(|x| PathBuf::from(x).join("opencode"))
                 .unwrap_or_else(|| h.join(".local").join("share").join("opencode"));
             push_if_exists(&mut roots.opencode, oc_dir);
 
-            // Pi
             push_if_exists(&mut roots.pi, h.join(".pi").join("agent").join("sessions"));
 
-            // Hermes Agent
             let hermes_home = std::env::var_os("HERMES_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".hermes"));
             push_if_exists(&mut roots.hermes, hermes_home);
 
-            // Gemini CLI
             let gemini_home = std::env::var_os("GEMINI_CLI_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.clone());
             push_if_exists(&mut roots.gemini, gemini_home.join(".gemini"));
 
-            // Kilo Code CLI (OpenCode fork)
             let kilo_dir = std::env::var_os("XDG_DATA_HOME")
                 .map(|x| PathBuf::from(x).join("kilo"))
                 .unwrap_or_else(|| h.join(".local").join("share").join("kilo"));
             push_if_exists(&mut roots.kilo, kilo_dir);
 
-            // Qwen Code
             let qwen_home = std::env::var_os("QWEN_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".qwen"));
             push_if_exists(&mut roots.qwen, qwen_home);
 
-            // Crush (Charm): the shared project index; each project keeps its own `.crush/crush.db`.
             let crush_share = std::env::var_os("XDG_DATA_HOME")
                 .map(|x| PathBuf::from(x).join("crush"))
                 .unwrap_or_else(|| h.join(".local").join("share").join("crush"));
             push_if_exists(&mut roots.crush, crush_share);
 
-            // Copilot CLI
             let copilot_home = std::env::var_os("COPILOT_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".copilot"));
             push_if_exists(&mut roots.copilot, copilot_home);
 
-            // Continue CLI
             let continue_cli_home = std::env::var_os("CONTINUE_GLOBAL_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".continue"));
             push_if_exists(&mut roots.continue_cli, continue_cli_home);
 
-            // iFlow CLI
             push_if_exists(&mut roots.iflow, h.join(".iflow").join("projects"));
 
-            // CodeBuddy
             let codebuddy_home = std::env::var_os("CODEBUDDY_CONFIG_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".codebuddy"));
             push_if_exists(&mut roots.codebuddy, codebuddy_home);
 
-            // Mistral Vibe
             let vibe_home = std::env::var_os("VIBE_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".vibe"));
             push_if_exists(&mut roots.vibe, vibe_home);
 
-            // Goose (sessions.db under the Goose data dir)
             let goose_data = std::env::var_os("GOOSE_PATH_ROOT")
                 .map(|r| PathBuf::from(r).join("data"))
                 .or_else(|| {
@@ -157,22 +142,18 @@ impl SourceRoots {
                 .unwrap_or_else(|| h.join(".local").join("share").join("goose"));
             push_if_exists(&mut roots.goose, goose_data);
 
-            // Droid
             let droid_home = std::env::var_os("FACTORY_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".factory"));
             push_if_exists(&mut roots.droid, droid_home);
 
-            // Kiro
             let kiro_home = std::env::var_os("KIRO_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.join(".kiro"));
             push_if_exists(&mut roots.kiro, kiro_home);
 
-            // Aside browser agent
             push_if_exists(&mut roots.aside, h.join(".aside"));
 
-            // OMP (Oh-My-Pi)
             push_if_exists(
                 &mut roots.omp,
                 h.join(".omp").join("agent").join("sessions"),
@@ -207,7 +188,6 @@ impl SourceRoots {
     }
 }
 
-/// An iFlow root may be `~/.iflow` or its `projects/` dir.
 fn iflow_projects(root: &Path) -> PathBuf {
     let p = root.join("projects");
     if p.is_dir() { p } else { root.to_path_buf() }
@@ -288,7 +268,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }
 }
 
-/// Extract raw source trace records for a given session source_path and `SourceOffset`.
 pub fn extract_raw_trace(
     agent: AgentKind,
     source_path: &str,
@@ -341,7 +320,6 @@ pub fn extract_raw_trace(
     }
 }
 
-/// Open either a plain `.jsonl` or a `.jsonl.zst` zstd-compressed file as a streaming `BufRead`.
 pub fn open_jsonl_reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let is_zst = path
@@ -380,11 +358,6 @@ pub fn build_file_item_key(agent: AgentKind, path: &Path) -> String {
     format!("{}/{}/{}", agent.as_str(), hash, safe_component(fname, 120))
 }
 
-/// Coalesce consecutive turns only when separated by noise? No: preserve distinct user/assistant
-/// messages cleanly, or merge consecutive assistant commentary/final blocks? Wait: keeping each
-/// message as its own Turn preserves exact per-message line offsets and keeps prefix-stability
-/// trivial when a new message is appended! Dedup exact consecutive duplicate user prompts (e.g.
-/// Claude Code queued-prompt echo on identical timestamp).
 pub fn push_turn_dedup(
     turns: &mut Vec<Turn>,
     role: Role,
@@ -412,7 +385,6 @@ pub fn push_turn_dedup(
     });
 }
 
-/// Strip leading/embedded system-reminder XML blocks injected into user/assistant turns by harnesses.
 pub fn strip_injected_system_blocks(raw: &str) -> String {
     const TAGS: &[&str] = &[
         "system-reminder",
@@ -442,7 +414,6 @@ pub fn strip_injected_system_blocks(raw: &str) -> String {
         let open_pat = format!("<{tag}");
         let close_pat = format!("</{tag}>");
         while let Some(start) = cur.find(&open_pat) {
-            // Confirm tag boundary (`>` or whitespace right after tag name)
             let after_name = start + open_pat.len();
             let valid_open = cur[after_name..]
                 .chars()
@@ -459,7 +430,6 @@ pub fn strip_injected_system_blocks(raw: &str) -> String {
             }
         }
     }
-    // Strip HTML comment markers like `<!-- OMO_INTERNAL_INITIATOR -->`
     while let Some(s) = cur.find("<!-- OMO_INTERNAL") {
         if let Some(rel_e) = cur[s..].find("-->") {
             cur.replace_range(s..(s + rel_e + 3), "");
@@ -470,9 +440,6 @@ pub fn strip_injected_system_blocks(raw: &str) -> String {
     cur.trim().to_string()
 }
 
-/// Open a SQLite database another application keeps open in WAL mode, without copying it.
-/// A plain read-only connection sees WAL content; only if that fails (e.g. no `-shm` and a
-/// read-only directory) fall back to a temp snapshot copy.
 pub fn open_live_sqlite(db_path: &Path) -> Result<rusqlite::Connection> {
     if let Ok(conn) = rusqlite::Connection::open_with_flags(
         db_path,
@@ -487,9 +454,6 @@ pub fn open_live_sqlite(db_path: &Path) -> Result<rusqlite::Connection> {
     Ok(open_readonly_sqlite(db_path)?.conn)
 }
 
-/// Open another application's potentially WAL-mode SQLite database read-only without mutating its directory.
-/// If a non-empty `-wal` file sits beside `db_path`, copies `db`, `-wal`, and `-shm` to a temp dir first.
-/// Not using `tempfile` in production library deps — build a tiny RAII temp copy dir under `std::env::temp_dir()`.
 pub struct TempSnapshotDir(PathBuf);
 
 impl Drop for TempSnapshotDir {

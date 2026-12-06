@@ -15,8 +15,6 @@ pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>
     discover_as(AgentKind::ClaudeCode, root, opts)
 }
 
-/// iFlow CLI writes Claude-Code-shaped session logs (`projects/<cwd>/session-<id>.jsonl`); it is
-/// indexed as its own agent so `claude-code` searches never include it.
 pub fn discover_as(
     agent: AgentKind,
     root: &Path,
@@ -126,7 +124,6 @@ pub fn parse_file_as(agent: AgentKind, path: &Path, opts: &ParseOptions) -> Resu
                 continue;
             }
             "user" | "assistant" => {}
-            // Ignore file-history-snapshot, attachment, system, queue-operation, pr-link, etc.
             _ => continue,
         }
 
@@ -218,7 +215,6 @@ fn extract_claude_content(content: Option<&Value>, role: Role) -> String {
     };
     let mut parts = Vec::new();
     for block in arr {
-        // Keep ONLY `text` blocks — strip `thinking`, `redacted_thinking`, `tool_use`, `tool_result`, `image`, `document`.
         if block.get("type").and_then(Value::as_str) != Some("text") {
             continue;
         }
@@ -237,19 +233,17 @@ fn clean_claude_text(raw: &str, role: Role) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if role == Role::User {
-        // Drop local slash commands, command stdout, interrupted markers, task notifications.
-        if trimmed.starts_with("<command-name>")
+    if role == Role::User
+        && (trimmed.starts_with("<command-name>")
             || trimmed.starts_with("<local-command-")
             || trimmed.starts_with("<task-notification>")
             || trimmed.starts_with("<bash-input>")
             || trimmed.starts_with("<bash-stdout>")
             || trimmed.starts_with("<bash-stderr>")
             || trimmed == "[Request interrupted by user]"
-            || trimmed == "[Request interrupted by user for tool use]"
-        {
-            return String::new();
-        }
+            || trimmed == "[Request interrupted by user for tool use]")
+    {
+        return String::new();
     }
     strip_injected_system_blocks(trimmed)
 }

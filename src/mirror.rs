@@ -4,30 +4,24 @@ use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorTurnSpan {
-    /// 1-based turn index within the rendered session mirror.
     pub turn_index: usize,
     pub role: Role,
     pub timestamp: Option<String>,
     pub source_offset: SourceOffset,
-    /// Byte span of the entire turn section (`## Turn N ...` through trailing blank line).
     pub mirror_start_byte: usize,
     pub mirror_end_byte: usize,
-    /// 1-based inclusive line numbers in the mirror file.
     pub mirror_start_line: usize,
     pub mirror_end_line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedMirror {
-    /// Relative path inside the mirror workspace root (forward slashes).
     pub relative_path: String,
     pub content: String,
     pub sha256_hex: String,
     pub turn_spans: Vec<MirrorTurnSpan>,
 }
 
-/// Deterministic, filesystem-safe relative mirror path for a session:
-/// `<agent>/<project_slug>/<safe_session_stem>.md`.
 pub fn mirror_relative_path(session: &ParsedSession) -> String {
     let project_slug = session
         .cwd
@@ -51,12 +45,6 @@ pub fn mirror_relative_path(session: &ParsedSession) -> String {
     )
 }
 
-/// Render a `ParsedSession` into a prefix-stable Markdown mirror document.
-///
-/// Invariant: appending new `Turn` entries to `session.turns` while keeping
-/// immutable header fields (`agent`, `session_id`, `source_path`, `cwd`,
-/// `started_at`) identical produces a strict byte-prefix extension of `content`
-/// and leaves all prior `MirrorTurnSpan` entries byte-for-byte unchanged.
 pub fn render_mirror(session: &ParsedSession) -> RenderedMirror {
     let relative_path = mirror_relative_path(session);
     let mut out = String::new();
@@ -160,13 +148,6 @@ pub fn render_mirror(session: &ParsedSession) -> RenderedMirror {
     }
 }
 
-/// Locate which turn span(s) in `mirror_content` overlap a chunk returned by `minsync query`.
-///
-/// Strategy:
-/// 1. Exact substring search of normalized `chunk_text` inside `mirror_content`.
-/// 2. Fallback: strip a leading heading-context line (MinSync >= 0.7 `heading_context`) and retry.
-/// 3. Fallback: match the longest non-empty line in `chunk_text`.
-/// 4. Parse any `## Turn N | ... [src:...]` header inside `chunk_text` itself.
 pub fn locate_chunk_turns<'a>(
     mirror_content: &str,
     turn_spans: &'a [MirrorTurnSpan],
@@ -185,7 +166,6 @@ pub fn locate_chunk_turns<'a>(
         }
     }
 
-    // MinSync 0.7 heading_context prepends `<path> > <heading>\n` as line 1.
     if let Some((_, after_first)) = trimmed.split_once('\n') {
         let after_trimmed = after_first.trim();
         if !after_trimmed.is_empty()
@@ -198,7 +178,6 @@ pub fn locate_chunk_turns<'a>(
         }
     }
 
-    // Parse explicit `## Turn N |` headings inside the chunk.
     let mut parsed_indices = Vec::new();
     for line in trimmed.lines() {
         if let Some(rest) = line.strip_prefix("## Turn ")
@@ -218,7 +197,6 @@ pub fn locate_chunk_turns<'a>(
         }
     }
 
-    // Longest distinctive line fallback.
     if let Some(best_line) = trimmed
         .lines()
         .map(str::trim)
@@ -232,7 +210,6 @@ pub fn locate_chunk_turns<'a>(
     Vec::new()
 }
 
-/// Parse metadata header + turn spans back out of an existing mirror file on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMirrorHeader {
     pub agent: Option<AgentKind>,
@@ -350,7 +327,6 @@ fn overlapping_spans(spans: &[MirrorTurnSpan], start: usize, end: usize) -> Vec<
     if !hits.is_empty() {
         return hits;
     }
-    // Chunk landed entirely in the file header before Turn 1 -> attach Turn 1.
     if end <= spans[0].mirror_start_byte {
         return vec![&spans[0]];
     }
@@ -377,7 +353,6 @@ fn normalize_turn_body(raw: &str) -> String {
     normalized.trim_matches('\n').trim().to_string()
 }
 
-/// Prevent literal `## Turn ` lines inside user/assistant messages from spoofing turn headers.
 fn escape_heading_collision(line: &str) -> String {
     if line.starts_with("## Turn ") || line.starts_with("# Session ") {
         format!(" {line}")

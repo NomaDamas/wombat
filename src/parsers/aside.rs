@@ -13,14 +13,8 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// First line of the prompt Aside injects into a forked worker (subagent) session.
 const FORK_PROMPT_PREFIX: &str = "<system_message>\nSTOP. READ THIS FIRST.";
 
-/// Discover Aside browser-agent sessions.
-///
-/// A root may be `~/.aside`, `~/.aside/u`, an account dir (`~/.aside/u/0`) or its `sessions/`
-/// dir. Each session is `<account>/sessions/<YYYY-MM-DD>_<id>/messages.jsonl`; titles, parent
-/// links and trigger types live in `<account>/state.db` (`sessions` table).
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for account in account_dirs(root) {
@@ -90,7 +84,6 @@ fn account_dirs(root: &Path) -> Vec<PathBuf> {
 }
 
 fn session_id_from_dir_name(name: &str) -> Option<String> {
-    // `2026-11-01_CQeyc8lBJBD2Jh0d`
     let (date, id) = name.split_once('_')?;
     let b = date.as_bytes();
     let date_like = b.len() == 10 && b[4] == b'-' && b[7] == b'-';
@@ -155,7 +148,6 @@ pub fn parse_file(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<Pa
         });
     };
     let path = &candidate.fs_path;
-    // <account>/sessions/<dir>/messages.jsonl
     let account = path
         .parent()
         .and_then(Path::parent)
@@ -169,8 +161,6 @@ pub fn parse_file(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<Pa
     let mut turns: Vec<Turn> = Vec::new();
     let mut first_ts: Option<i64> = None;
     let mut last_ts: Option<i64> = None;
-    // After a routine/heartbeat trigger, assistant text answers the automation, not the user,
-    // until the next real user message.
     let mut in_routine_turn = false;
 
     for (idx, line_res) in reader.lines().enumerate() {
@@ -220,8 +210,6 @@ pub fn parse_file(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<Pa
             {
                 in_routine_turn = true;
             }
-            // `steering` duplicates the `user` record written when the steer is delivered;
-            // tool results, lifecycle, metadata and compaction summaries are not dialogue.
             _ => {}
         }
     }
@@ -231,7 +219,6 @@ pub fn parse_file(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<Pa
             m.trigger_type.as_deref() == Some("subagent")
                 || m.parent_id.is_some() && m.trigger_type.as_deref() != Some("routine")
         }
-        // Forks replay the parent's turns first; the directive arrives as a later user message.
         None => turns
             .iter()
             .any(|t| t.role == Role::User && t.text.starts_with(FORK_PROMPT_PREFIX)),
@@ -287,8 +274,6 @@ pub fn parse_file(candidate: &SourceCandidate, opts: &ParseOptions) -> Result<Pa
     }))
 }
 
-/// User-visible text of one message: plain string, or only the `text` blocks of a block list
-/// (`thinking`, `toolCall` and images are dropped).
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => strip_injected_system_blocks(s),

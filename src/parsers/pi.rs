@@ -10,11 +10,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::Path;
 
-/// Discover Pi (`~/.pi/agent/sessions`) or OMP (`~/.omp/agent/sessions`) session files.
-///
-/// Layout:
-/// - `<sessions_root>/<encoded_cwd>/<timestamp>_<uuid>.jsonl` (top-level user session)
-/// - `<sessions_root>/<encoded_cwd>/<timestamp>_<uuid>/<SubAgentName>.jsonl` (subagent session, depth 3)
 pub fn discover(
     root: &Path,
     agent: AgentKind,
@@ -33,7 +28,6 @@ pub fn discover(
         };
         let proj_path = proj_entry.path();
         if ft.is_file() {
-            // Flat `.jsonl` directly under root (useful in fixtures).
             if proj_path.extension().and_then(|s| s.to_str()) == Some("jsonl")
                 && let Ok(version) = file_version_token(&proj_path)
             {
@@ -89,7 +83,6 @@ pub fn discover(
                     if spath.extension().and_then(|s| s.to_str()) != Some("jsonl") {
                         continue;
                     }
-                    // Skip `<N>.<tool>.log` files; subagents are `.jsonl`.
                     let Ok(version) = file_version_token(&spath) else {
                         continue;
                     };
@@ -185,14 +178,12 @@ pub fn parse_file(path: &Path, agent: AgentKind, opts: &ParseOptions) -> Result<
                 let role_str = msg.get("role").and_then(Value::as_str).unwrap_or("");
                 let role = match role_str {
                     "user" => {
-                        // OMP marks harness-injected user-like messages with attribution="agent".
                         if msg.get("attribution").and_then(Value::as_str) == Some("agent") {
                             continue;
                         }
                         Role::User
                     }
                     "assistant" => Role::Assistant,
-                    // Skip system, developer, toolResult, custom, bashExecution, etc.
                     _ => continue,
                 };
                 let text = extract_pi_content(msg.get("content"));
@@ -268,7 +259,6 @@ fn extract_pi_content(content: Option<&Value>) -> String {
     };
     let mut parts = Vec::new();
     for block in arr {
-        // Keep ONLY `text`; skip `thinking`, `toolCall`, `image`, etc.
         if block.get("type").and_then(Value::as_str) != Some("text") {
             continue;
         }
@@ -291,7 +281,6 @@ fn is_encoded_ephemeral_dir(dir_name: &str) -> bool {
 }
 
 fn is_subagent_path(path: &Path) -> bool {
-    // Subagent files live inside `<timestamp>_<uuid>/<AgentName>.jsonl`, where parent dir is NOT `--...--`.
     let Some(parent_name) = path
         .parent()
         .and_then(|p| p.file_name())
@@ -323,7 +312,6 @@ fn derive_pi_id(path: &Path) -> String {
     stem.to_string()
 }
 
-/// Prompts AutoRAG's embedded pi librarian is driven with by its own code, not by the user.
 fn is_harness_prompt(first_user_text: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "Answer this original query immediately:",

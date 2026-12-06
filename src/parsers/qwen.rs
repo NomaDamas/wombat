@@ -10,10 +10,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover Qwen Code sessions: `<qwen_home>/projects/<encoded-cwd>/chats/<session-id>.jsonl`.
-///
-/// A root may be `~/.qwen`, its `projects/` dir, one project dir, or a `chats/` dir. Sibling
-/// `<id>.runtime.json` / `<id>.title.json` files are not sessions.
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for chats in chats_dirs(root) {
@@ -108,8 +104,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
             cwd = v.get("cwd").and_then(Value::as_str).map(str::to_string);
         }
 
-        // Dialogue is decided by the record `type`, not `message.role`: harness snapshots
-        // (`type: "system"`) and tool results (`type: "tool_result"`) also carry role "user".
         let role = match v.get("type").and_then(Value::as_str) {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
@@ -124,7 +118,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
         };
         let text = parts
             .iter()
-            // `thought: true` parts are model reasoning; functionCall/functionResponse have no text.
             .filter(|p| p.get("thought").and_then(Value::as_bool) != Some(true))
             .filter_map(|p| p.get("text").and_then(Value::as_str))
             .map(strip_injected_system_blocks)
@@ -179,7 +172,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
     }))
 }
 
-/// Display name from the sibling `<id>.title.json` (volatile, catalog-only).
 fn title_for(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
     let title_path = path.with_file_name(format!("{stem}.title.json"));
@@ -188,7 +180,6 @@ fn title_for(path: &Path) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// Slash commands (`/help`, `/model`) are CLI control input, not dialogue.
 fn is_ignored_user_text(text: &str) -> bool {
     let t = text.trim();
     t.is_empty() || t.starts_with('/')

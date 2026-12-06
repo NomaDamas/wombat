@@ -14,16 +14,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Discover Hermes Agent sessions under a Hermes home (`~/.hermes`, or `$HERMES_HOME`).
-///
-/// A root may be the home directory or a `state.db` file. Sources, in priority order:
-/// 1. `<home>/state.db` and `<home>/profiles/*/state.db` (`sessions` + `messages` tables).
-/// 2. `<home>/sessions/session_<id>.json` and the same under profiles, for sessions that never
-///    reached any DB (legacy snapshot files). `<id>.jsonl` transcripts are always DB-backed
-///    mirrors of DB sessions and are ignored.
-///
-/// A session id is emitted once; the first home that carries it wins (profiles copy rows).
-/// Cron-run sessions (`source = 'cron'`) are machine-issued and skipped unless `include_ephemeral`.
 pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     if !root.exists() {
         return Ok(Vec::new());
@@ -180,7 +170,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }
 }
 
-/// Dialogue text of one Hermes message, or `None` if it is not user/assistant dialogue.
 fn dialogue_text(role: &str, content: &str) -> Option<(Role, String)> {
     let role = match role {
         "user" => Role::User,
@@ -189,9 +178,7 @@ fn dialogue_text(role: &str, content: &str) -> Option<(Role, String)> {
     };
     let trimmed = content.trim();
     match role {
-        // Harness-injected notices, not typed by the user.
         Role::User if trimmed.starts_with("[System note:") => return None,
-        // Context-compaction handoff summaries and silent-delivery markers are harness output.
         Role::Assistant if trimmed.starts_with("[CONTEXT COMPACTION") || trimmed == "[SILENT]" => {
             return None;
         }
@@ -387,7 +374,6 @@ fn secs_to_rfc3339(secs: f64) -> Option<String> {
     ms_to_rfc3339((secs * 1000.0) as i64)
 }
 
-/// Hermes writes naive local-time ISO strings (`2026-05-02T21:03:59.057973`) in snapshot files.
 fn naive_local_to_rfc3339(raw: &str) -> Option<String> {
     let naive = NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
     match chrono::Local.from_local_datetime(&naive) {
@@ -398,8 +384,6 @@ fn naive_local_to_rfc3339(raw: &str) -> Option<String> {
     }
 }
 
-/// Raw records behind one dialogue turn: the turn's own row plus, for an assistant turn, the
-/// tool calls/results since the previous dialogue message.
 pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     if let Some((db_str, sid)) = source_path.rsplit_once('#')
         && Path::new(db_str).is_file()

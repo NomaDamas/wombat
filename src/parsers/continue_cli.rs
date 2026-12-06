@@ -10,10 +10,6 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Discover Continue CLI (`cn`) sessions: `<continue_home>/sessions/<session-id>.json`.
-///
-/// A root may be `~/.continue` (or `$CONTINUE_GLOBAL_DIR`) or its `sessions/` dir. The sibling
-/// `sessions.json` is only an index (title, creation time) and is not a session.
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let dir = if root.join("sessions").is_dir() {
         root.join("sessions")
@@ -81,7 +77,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
         let role = match msg.get("role").and_then(Value::as_str) {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
-            // system / tool / thinking entries are not dialogue.
             _ => continue,
         };
         push_turn_dedup(
@@ -130,7 +125,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
     }))
 }
 
-/// Creation time (ms epoch, stored as a string) from the sibling `sessions.json` index.
 fn index_created_at(path: &Path, session_id: &str) -> Option<String> {
     let raw = std::fs::read_to_string(path.parent()?.join("sessions.json")).ok()?;
     let Value::Array(items) = serde_json::from_str::<Value>(&raw).ok()? else {
@@ -147,7 +141,6 @@ fn index_created_at(path: &Path, session_id: &str) -> Option<String> {
     ms_to_rfc3339(ms)
 }
 
-/// Visible text: a plain string, or only the `text` parts of a part list (images are dropped).
 fn content_text(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(s)) => strip_injected_system_blocks(s),
@@ -163,8 +156,6 @@ fn content_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Raw history entries behind a turn: its own entry plus, for an assistant reply, the
-/// tool-calling entries since the previous dialogue message.
 pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     let raw = std::fs::read_to_string(source_path)
         .with_context(|| format!("failed reading {source_path}"))?;

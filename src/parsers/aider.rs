@@ -9,15 +9,8 @@ use walkdir::WalkDir;
 
 const HISTORY_FILE: &str = ".aider.chat.history.md";
 const SESSION_HEADER: &str = "# aider chat started at ";
-/// Aider has no global registry; projects are found by walking down from the root.
 const MAX_DEPTH: usize = 4;
 
-/// Discover Aider chat logs: `<project>/.aider.chat.history.md`.
-///
-/// A root may be a project dir, the history file itself, or a parent directory that contains
-/// projects (searched up to a few levels, skipping `.git`, `node_modules`, and similar).
-/// One history file holds many sessions (`# aider chat started at <time>` headers), so each
-/// header becomes its own candidate (`<file>#<n>`).
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for file in history_files(root) {
@@ -67,7 +60,6 @@ fn history_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// One `# aider chat started at ...` block: its start time, 1-based first line, and body lines.
 struct Block {
     started: String,
     first_line: u64,
@@ -123,7 +115,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
             reason: "empty_dialogue",
         });
     }
-    // Stable per (project, session start). The file hash keeps two projects' sessions apart.
     let session_id = format!(
         "{}-{}",
         short_sha256(&path.to_string_lossy()),
@@ -132,7 +123,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     Ok(ParseOutcome::Session(ParsedSession {
         agent: AgentKind::Aider,
         session_id,
-        // Plain file path: `trace` reads the line ranges recorded in each turn from it.
         source_path: path.to_string_lossy().into_owned(),
         cwd,
         started_at: Some(block.started.replace(' ', "T")),
@@ -144,9 +134,6 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
     }))
 }
 
-/// Walks one session block. `#### ` lines are what the user typed (consecutive ones are a
-/// multi-line prompt); `> ` lines are aider notices / command output; everything else between
-/// a prompt and the next one is the assistant's reply.
 fn parse_block(block: &Block) -> Vec<Turn> {
     #[derive(PartialEq)]
     enum State {
@@ -198,7 +185,6 @@ fn parse_block(block: &Block) -> Vec<Turn> {
                 end = line_no;
             }
         } else if trimmed_end.starts_with("> ") || trimmed_end == ">" {
-            // Notices, token accounting and command output end whatever came before them.
             match state {
                 State::User => flush(&mut turns, Role::User, &mut buf, start, end),
                 State::Assistant => flush(&mut turns, Role::Assistant, &mut buf, start, end),

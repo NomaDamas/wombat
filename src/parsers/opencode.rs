@@ -13,15 +13,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// Discover OpenCode sessions from:
-/// 1. `<root>/opencode*.db` SQLite database (`session_v2`/`session_message` or `session`/`message`/`part`), or a direct `.db` path.
-/// 2. Legacy JSON file tree `<root>/storage/session/<project>/<sid>.json` (or `<root>/session/...`).
 pub fn discover(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     discover_as(AgentKind::OpenCode, "opencode", root, opts)
 }
 
-/// Kilo Code is an OpenCode fork: same `session`/`message`/`part` tables in `kilo*.db`, but its
-/// sessions are a separate agent (`kilo:<id>`), never mixed into `opencode`.
 pub fn discover_kilo(root: &Path, opts: &ParseOptions) -> Result<Vec<SourceCandidate>> {
     discover_as(AgentKind::Kilo, "kilo", root, opts)
 }
@@ -193,7 +188,6 @@ fn discover_from_json_storage(
             if !opts.include_subagents && !parent_id.is_empty() {
                 continue;
             }
-            // Compute composite version over message + part directories for this session.
             let (msg_bytes, max_mtime) = composite_json_session_stamp(storage_root, sid, &fpath);
             let root_hash = short_sha256(&storage_root.to_string_lossy());
             out.push(SourceCandidate {
@@ -350,7 +344,6 @@ fn parse_sqlite_v2(
                 let mut texts = Vec::new();
                 if let Some(arr) = data.get("content").and_then(Value::as_array) {
                     for part in arr {
-                        // Keep ONLY `text`; skip `reasoning`, `tool`, etc.
                         if part.get("type").and_then(Value::as_str) == Some("text")
                             && let Some(t) = part.get("text").and_then(Value::as_str)
                         {
@@ -632,8 +625,6 @@ fn parse_json_storage_session(
     }))
 }
 
-/// `opencode run "<prompt>"` stores the user's text part JSON-encoded (`"\"prompt\""`), so a
-/// user text that is a complete JSON string literal is unwrapped. Assistant text is never touched.
 fn unwrap_json_string_literal(text: &str) -> String {
     let t = text.trim();
     if t.len() >= 2
@@ -698,7 +689,6 @@ pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
             return raw_v1_turn(conn, sid, item_id);
         }
     }
-    // Legacy JSON storage: `.../storage/session/<proj>/<sid>.json`
     let session_path = Path::new(source_path);
     if let Some(storage_root) = session_path
         .parent()
@@ -724,9 +714,6 @@ pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     Ok(format!("source_path={source_path} item_id={item_id}"))
 }
 
-/// Raw records of one conversational turn. A user message maps to itself; an assistant message
-/// maps to every message that answers the same user message (`parentID`), so the tool calls that
-/// preceded the final text are part of the trace. Messages after `item_id` are not included.
 fn raw_v1_turn(conn: &Connection, sid: &str, item_id: &str) -> Result<String> {
     let read_msg = |id: &str| -> Option<Value> {
         conn.query_row(

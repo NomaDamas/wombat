@@ -123,15 +123,13 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
                     continue;
                 };
                 if payload.get("type").and_then(Value::as_str) != Some("message") {
-                    // Explicitly ignore reasoning, custom_tool_call, custom_tool_call_output,
-                    // function_call, function_call_output, local_shell_call, web_search_call, etc.
                     continue;
                 }
                 let role_str = payload.get("role").and_then(Value::as_str).unwrap_or("");
                 let role = match role_str {
                     "user" => Role::User,
                     "assistant" => Role::Assistant,
-                    _ => continue, // skip developer / system
+                    _ => continue,
                 };
                 let text = extract_codex_message_text(payload, role);
                 push_turn_dedup(
@@ -146,7 +144,6 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
                 );
             }
             "event_msg" => {
-                // Fallback only for very old rollouts that lacked response_item messages.
                 let Some(payload) = v.get("payload") else {
                     continue;
                 };
@@ -268,7 +265,6 @@ fn clean_codex_user_part(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    // Codex injects AGENTS.md instructions as a user input_text block.
     if trimmed.starts_with("# AGENTS.md instructions")
         || trimmed.starts_with("<INSTRUCTIONS>")
         || trimmed.starts_with("<environment_context>")
@@ -291,7 +287,6 @@ fn derive_codex_id_from_filename(path: &Path) -> String {
         .strip_suffix(".jsonl.zst")
         .or_else(|| name.strip_suffix(".jsonl"))
         .unwrap_or(name);
-    // `rollout-2026-10-15T21-58-01-<uuid>` -> extract `<uuid>` if 36 chars at end.
     if stem.len() > 37 {
         let candidate_uuid = &stem[stem.len() - 36..];
         if candidate_uuid.chars().filter(|&c| c == '-').count() == 4 {

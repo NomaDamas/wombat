@@ -10,9 +10,6 @@ use serde_json::Value;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// Discover GitHub Copilot CLI sessions: `<copilot_home>/session-state/<session-id>/events.jsonl`.
-///
-/// A root may be `~/.copilot` (or `$COPILOT_HOME`), its `session-state/` dir, or one session dir.
 pub fn discover(root: &Path) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for events in event_files(root) {
@@ -94,11 +91,7 @@ pub fn parse_file(path: &Path, opts: &ParseOptions) -> Result<ParseOutcome> {
                     .and_then(Value::as_str)
                     .map(str::to_string);
             }
-            // `content` is exactly what the user typed; `transformedContent` is the prompt after
-            // the CLI injected datetime / context blocks.
             "user.message" => push_text(&mut turns, Role::User, data, ts, line_no),
-            // Assistant messages that only carry `toolRequests` have empty `content`; reasoning
-            // lives in `reasoningText`/`reasoningOpaque`, which are never read.
             "assistant.message" => push_text(&mut turns, Role::Assistant, data, ts, line_no),
             _ => {}
         }
@@ -171,8 +164,6 @@ struct Workspace {
     updated_at: Option<String>,
 }
 
-/// `workspace.yaml` beside `events.jsonl` is flat `key: value` lines; the title is volatile
-/// (catalog-only) and the timestamps override the event timestamps.
 fn read_workspace(events: &Path) -> Workspace {
     let mut ws = Workspace::default();
     let Some(dir) = events.parent() else {

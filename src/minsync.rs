@@ -47,18 +47,12 @@ impl SemVer {
     }
 }
 
-/// External `minsync` CLI invocation settings. Every child is spawned with the
-/// inherited environment: MinSync resolves the central im-not-llm runtime
-/// (weight cache and a running `inl serve`) from `HOME` / `INL_CACHE_DIR`, so
-/// never `env_clear()` these.
 #[derive(Debug, Clone)]
 pub struct MinSyncConfig {
     pub binary: String,
     pub mirror_dir: PathBuf,
     pub stage_state_dir: PathBuf,
-    /// `None` lets `minsync init` use its own default embedder.
     pub embedder: Option<String>,
-    /// `None` lets `minsync init` use its own default chunker.
     pub chunker: Option<String>,
     pub max_chunk_size: Option<usize>,
     pub embed_base_url: Option<String>,
@@ -181,7 +175,6 @@ impl MinSyncConfig {
             cmd.arg("--wait");
         }
         let output = cmd.output().context("failed to run `minsync sync`")?;
-        // Exit code 6 = partial sync in minsync; parse JSON if present before failing hard.
         let stdout = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
             bail!(
@@ -264,8 +257,6 @@ impl MinSyncConfig {
         }
     }
 
-    /// Embedder id recorded by `minsync init` in the workspace config; falls back to the
-    /// configured override, or `None` when neither is known yet.
     pub fn effective_embedder(&self) -> Option<String> {
         let cfg_path = self.mirror_dir.join(".minsync").join("config.toml");
         if let Ok(raw) = std::fs::read_to_string(cfg_path)
@@ -377,7 +368,6 @@ pub struct MinSyncQueryHit {
     pub sparse_rank: Option<usize>,
 }
 
-/// Interactive `minsync stage --state-dir <DIR>` JSONL session.
 pub struct StageSession {
     child: Child,
     stdin: ChildStdin,
@@ -552,8 +542,6 @@ impl StageSession {
             .unwrap_or(false))
     }
 
-    /// Every key the stage durably holds (committed, skipped or failed), via the read-only
-    /// `inspect` op. Used to preserve items outside an agent-scoped run.
     pub fn known_keys(&mut self, source_id: &str, output_root: &Path) -> Result<Vec<String>> {
         let resp = self.request(&json!({
             "op": "inspect",

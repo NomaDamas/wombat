@@ -199,7 +199,6 @@ impl Catalog {
         )
     }
 
-    /// Resolve `<agent>:<session_id>`, exact `<session_id>`, or unique `<session_id>` prefix.
     pub fn resolve_session(&self, selector: &str) -> Result<Option<CatalogSession>> {
         if let Some(s) = self.query_one_session(
             "SELECT catalog_key, agent, session_id, source_path, mirror_rel_path, cwd, title, started_at, ended_at, turn_count, mirror_sha256
