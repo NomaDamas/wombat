@@ -14,3 +14,9 @@ normalized text, which the `minsync` CLI indexes and searches.
 - Strip tool-output dumps and system prompts in the parser, not downstream.
 - Every mirror file records its source session path, session id and turn offsets.
 - Code is the source of truth; do not trust prose docs over behavior.
+
+## No Code Comments
+
+- **Do not write code comments** (`//`, `/* */`, `#`, docblocks, inline explanations, section banners, change history, or `TODO` notes). Let clear names, small functions, and types speak for themselves.
+- Put rationale, design context, and change history in commit messages or PR descriptions, never in source files.
+- Only exception: machine-consumed directives strictly required by tooling or compilers (e.g., `#[allow(...)]`, `// SAFETY:` for Rust `unsafe`, license headers).
