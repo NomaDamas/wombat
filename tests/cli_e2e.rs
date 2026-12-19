@@ -1914,3 +1914,208 @@ fn cli_end_to_end_kiro_source() {
             .contains("KIRO_E2E_TOOLCALL_NEVER_INDEX")
     );
 }
+
+#[test]
+fn cli_end_to_end_antigravity_source() {
+    if !minsync_available() {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("wombat-data");
+    let store = tmp.path().join(".gemini").join("antigravity");
+    std::fs::create_dir_all(&store).unwrap();
+
+    let main_id = "cccc0000-0000-0000-0000-000000000001";
+    let sub_id = "cccc0000-0000-0000-0000-000000000002";
+    let tmp_id = "cccc0000-0000-0000-0000-000000000003";
+
+    {
+        let conn = Connection::open(store.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                workspace_uris TEXT NOT NULL DEFAULT '',
+                parent_conversation_id TEXT NOT NULL DEFAULT '',
+                nesting_depth INTEGER NOT NULL DEFAULT 0,
+                last_modified_time TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                main_id,
+                "Antigravity E2E Chat",
+                r#"["file:///Users/a/proj"]"#,
+                "",
+                0,
+                "2026-12-20 04:00:00+00:00"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                sub_id,
+                "",
+                r#"["file:///Users/a/proj"]"#,
+                main_id,
+                1,
+                "2026-12-20 04:01:00+00:00"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                tmp_id,
+                "Tmp E2E",
+                r#"["file:///tmp/scratch"]"#,
+                "",
+                0,
+                "2026-12-20 04:02:00+00:00"
+            ],
+        )
+        .unwrap();
+    }
+
+    let write_logs = |cid: &str, lines: &[Value]| {
+        let logs = store
+            .join("brain")
+            .join(cid)
+            .join(".system_generated")
+            .join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(logs.join("transcript_full.jsonl"), &body).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), &body).unwrap();
+    };
+
+    write_logs(
+        main_id,
+        &[
+            json!({
+                "step_index": 0,
+                "source": "USER_EXPLICIT",
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-12-20T04:00:00Z",
+                "content": "<USER_REQUEST>\nantigravity_zephyr_probe 설명해줘\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nAGY_E2E_METADATA_NEVER_INDEX\n</ADDITIONAL_METADATA>"
+            }),
+            json!({
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-20T04:00:02Z",
+                "thinking": "AGY_E2E_THINKING_NEVER_INDEX",
+                "tool_calls": [{"name": "read_file", "args": {"Path": "AGY_E2E_TOOLCALL_NEVER_INDEX"}}],
+                "content": ""
+            }),
+            json!({
+                "step_index": 2,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-12-20T04:00:03Z",
+                "content": "AGY_E2E_TOOLRESULT_NEVER_INDEX"
+            }),
+            json!({
+                "step_index": 3,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-20T04:00:04Z",
+                "thinking": "AGY_E2E_FINAL_THINKING_NEVER_INDEX",
+                "content": "antigravity_zephyr_probe는 검증용 토큰입니다."
+            }),
+        ],
+    );
+    write_logs(
+        sub_id,
+        &[
+            json!({"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-12-20T04:01:00Z", "content": "The following is a <SYSTEM_MESSAGE>"}),
+            json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T04:01:05Z", "content": "AGY_E2E_SUBAGENT_NEVER_INDEX"}),
+        ],
+    );
+    write_logs(
+        tmp_id,
+        &[
+            json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-20T04:02:00Z", "content": "<USER_REQUEST>\nAGY_E2E_EPHEMERAL_NEVER_INDEX\n</USER_REQUEST>"}),
+        ],
+    );
+
+    let args = [
+        "--data-dir",
+        data_dir.to_str().unwrap(),
+        "--embedder",
+        "none",
+        "--source",
+        &format!("antigravity={}", store.display()),
+    ];
+    let run = |extra: &[&str]| -> Vec<u8> {
+        wombat_cmd()
+            .args(args)
+            .args(extra)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+
+    let sync: Value = serde_json::from_slice(&run(&["sync", "--index", "--json"])).unwrap();
+    assert_eq!(sync["total_sessions"], 1);
+    assert_eq!(sync["total_messages"], 2);
+
+    let search = |q: &str| -> Vec<Value> {
+        serde_json::from_slice(&run(&[
+            "search",
+            "keyword",
+            q,
+            "--agent",
+            "antigravity",
+            "--json",
+        ]))
+        .unwrap()
+    };
+    let hits = search("antigravity_zephyr_probe");
+    assert_eq!(hits[0]["agent"], "antigravity");
+    assert_eq!(hits[0]["session_id"], main_id);
+    assert_eq!(hits[0]["title"], "Antigravity E2E Chat");
+
+    for noise in [
+        "AGY_E2E_METADATA_NEVER_INDEX",
+        "AGY_E2E_THINKING_NEVER_INDEX",
+        "AGY_E2E_FINAL_THINKING_NEVER_INDEX",
+        "AGY_E2E_TOOLCALL_NEVER_INDEX",
+        "AGY_E2E_TOOLRESULT_NEVER_INDEX",
+        "AGY_E2E_SUBAGENT_NEVER_INDEX",
+        "AGY_E2E_EPHEMERAL_NEVER_INDEX",
+    ] {
+        assert!(
+            search(noise)
+                .iter()
+                .all(|h| !h["content"].as_str().unwrap().contains(noise)),
+            "{noise} was indexed"
+        );
+    }
+
+    let trace: Value = serde_json::from_slice(&run(&[
+        "trace",
+        &format!("antigravity:{main_id}"),
+        "--turn",
+        "2",
+        "--context",
+        "2",
+        "--json",
+    ]))
+    .unwrap();
+    assert!(
+        trace["raw_trace"]
+            .as_str()
+            .unwrap()
+            .contains("AGY_E2E_TOOLCALL_NEVER_INDEX")
+    );
+}
