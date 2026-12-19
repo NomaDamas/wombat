@@ -26,10 +26,11 @@ pub enum AgentKind {
     Qwen,
     Kilo,
     Gemini,
+    Antigravity,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 20] = [
+    pub const ALL: [AgentKind; 21] = [
         AgentKind::Codex,
         AgentKind::ClaudeCode,
         AgentKind::OpenCode,
@@ -50,6 +51,7 @@ impl AgentKind {
         AgentKind::Qwen,
         AgentKind::Kilo,
         AgentKind::Gemini,
+        AgentKind::Antigravity,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -74,6 +76,7 @@ impl AgentKind {
             AgentKind::Qwen => "qwen",
             AgentKind::Kilo => "kilo",
             AgentKind::Gemini => "gemini",
+            AgentKind::Antigravity => "antigravity",
         }
     }
 
@@ -99,6 +102,9 @@ impl AgentKind {
             "qwen" | "qwen-code" | "qwen_code" => Some(AgentKind::Qwen),
             "kilo" | "kilocode" => Some(AgentKind::Kilo),
             "gemini" | "gemini-cli" | "gemini_cli" => Some(AgentKind::Gemini),
+            "antigravity" | "agy" | "google-antigravity" | "antigravity-cli" => {
+                Some(AgentKind::Antigravity)
+            }
             _ => None,
         }
     }

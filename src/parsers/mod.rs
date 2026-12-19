@@ -1,4 +1,5 @@
 pub mod aider;
+pub mod antigravity;
 pub mod aside;
 pub mod claude_code;
 pub mod codebuddy;
@@ -60,6 +61,7 @@ pub struct SourceRoots {
     pub qwen: Vec<PathBuf>,
     pub kilo: Vec<PathBuf>,
     pub gemini: Vec<PathBuf>,
+    pub antigravity: Vec<PathBuf>,
 }
 
 impl SourceRoots {
@@ -96,6 +98,19 @@ impl SourceRoots {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| h.clone());
             push_if_exists(&mut roots.gemini, gemini_home.join(".gemini"));
+
+            if let Some(agy_home) = std::env::var_os("ANTIGRAVITY_HOME") {
+                push_if_exists(&mut roots.antigravity, PathBuf::from(agy_home));
+            } else {
+                push_if_exists(
+                    &mut roots.antigravity,
+                    h.join(".gemini").join("antigravity"),
+                );
+                push_if_exists(
+                    &mut roots.antigravity,
+                    h.join(".gemini").join("antigravity-cli"),
+                );
+            }
 
             let kilo_dir = std::env::var_os("XDG_DATA_HOME")
                 .map(|x| PathBuf::from(x).join("kilo"))
@@ -184,6 +199,7 @@ impl SourceRoots {
             AgentKind::Qwen => &self.qwen,
             AgentKind::Kilo => &self.kilo,
             AgentKind::Gemini => &self.gemini,
+            AgentKind::Antigravity => &self.antigravity,
         }
     }
 }
@@ -235,6 +251,7 @@ pub fn discover_all(
                 AgentKind::Qwen => qwen::discover(root)?,
                 AgentKind::Kilo => opencode::discover_kilo(root, opts)?,
                 AgentKind::Gemini => gemini::discover(root, opts)?,
+                AgentKind::Antigravity => antigravity::discover(root, opts)?,
             };
             out.extend(discovered);
         }
@@ -265,6 +282,7 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
         AgentKind::Crush => crush::parse_candidate(candidate, opts),
         AgentKind::Qwen => qwen::parse_file(&candidate.fs_path, opts),
         AgentKind::Gemini => gemini::parse_file(&candidate.fs_path, opts),
+        AgentKind::Antigravity => antigravity::parse_candidate(candidate, opts),
     }
 }
 

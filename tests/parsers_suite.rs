@@ -3699,3 +3699,420 @@ fn kiro_skips_ephemeral_workspaces_and_inactive_noise_and_roots_accept_all_level
         }
     }
 }
+
+fn create_antigravity_summaries_db(
+    store_root: &Path,
+    rows: &[(&str, &str, &str, &str, i64, &str)],
+) {
+    let conn = Connection::open(store_root.join("conversation_summaries.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            step_count INTEGER NOT NULL DEFAULT 0,
+            last_modified_time TEXT NOT NULL DEFAULT '',
+            workspace_uris TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT '',
+            project_id TEXT NOT NULL DEFAULT '',
+            agent_name TEXT NOT NULL DEFAULT '',
+            parent_conversation_id TEXT NOT NULL DEFAULT '',
+            nesting_depth INTEGER NOT NULL DEFAULT 0,
+            app_data_dir TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE conversation_parents (
+            conversation_id TEXT PRIMARY KEY,
+            parent_id TEXT NOT NULL
+        ) WITHOUT ROWID;",
+    )
+    .unwrap();
+    for (cid, title, ws, parent, depth, modified) in rows {
+        conn.execute(
+            "INSERT INTO conversation_summaries
+             (conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth, last_modified_time)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![cid, title, ws, parent, depth, modified],
+        )
+        .unwrap();
+    }
+}
+
+fn write_antigravity_session_logs(
+    store_root: &Path,
+    cid: &str,
+    compact_lines: &[serde_json::Value],
+    full_lines: Option<&[serde_json::Value]>,
+) -> std::path::PathBuf {
+    let logs_dir = store_root
+        .join("brain")
+        .join(cid)
+        .join(".system_generated")
+        .join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let compact_path = logs_dir.join("transcript.jsonl");
+    write_jsonl_lines(&compact_path, compact_lines);
+    if let Some(full) = full_lines {
+        let full_path = logs_dir.join("transcript_full.jsonl");
+        write_jsonl_lines(&full_path, full);
+        full_path
+    } else {
+        compact_path
+    }
+}
+
+#[test]
+fn antigravity_parses_dialogue_strips_noise_and_reads_summary_metadata() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join(".gemini").join("antigravity");
+    std::fs::create_dir_all(&store).unwrap();
+    let cid = "11111111-2222-3333-4444-555555555555";
+    create_antigravity_summaries_db(
+        &store,
+        &[(
+            cid,
+            "Antigravity Parser Design",
+            r#"["file:///Users/a/my%20proj"]"#,
+            "",
+            0,
+            "2026-12-20 01:00:00+00:00",
+        )],
+    );
+
+    let compact = vec![
+        json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:00Z",
+            "content": "<USER_REQUEST>\nCOMPACT_TRUNCATED_USER\n</USER_REQUEST>",
+            "truncated_fields": ["content"]
+        }),
+        json!({
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:02Z",
+            "thinking": "AGY_THINKING_ONLY_NOISE",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "AGY_TOOLCALL_NOISE"}}],
+            "content": ""
+        }),
+        json!({
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:03Z",
+            "content": "AGY_TOOLRESULT_NOISE"
+        }),
+        json!({
+            "step_index": 3,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:04Z",
+            "content": "AGY_SYSTEM_MESSAGE_NOISE"
+        }),
+        json!({
+            "step_index": 4,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:05Z",
+            "thinking": "AGY_FINAL_THINKING_NOISE",
+            "content": "COMPACT_TRUNCATED_ASSISTANT",
+            "truncated_fields": ["content"]
+        }),
+    ];
+
+    let full = vec![
+        json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:00Z",
+            "content": "<USER_REQUEST>\n<voice_instructions>\nAGY_VOICE_INSTRUCTIONS_NOISE\n</voice_instructions>\nantigravity_alpha 질문입니다.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-20T09:10:00+09:00.\nAGY_METADATA_NOISE\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nAGY_SETTINGS_NOISE\n</USER_SETTINGS_CHANGE>"
+        }),
+        compact[1].clone(),
+        compact[2].clone(),
+        compact[3].clone(),
+        json!({
+            "step_index": 4,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:05Z",
+            "thinking": "AGY_FINAL_THINKING_NOISE",
+            "content": "antigravity_alpha 답변 본문입니다."
+        }),
+        json!({
+            "step_index": 5,
+            "source": "SYSTEM",
+            "type": "CHECKPOINT",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:06Z",
+            "content": "AGY_CHECKPOINT_NOISE"
+        }),
+        json!({
+            "step_index": 6,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:07Z",
+            "content": "Comments on artifact URI: file:///tmp/plan.md\n\nApproved this plan.\n\n<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nAGY_META2_NOISE\n</ADDITIONAL_METADATA>"
+        }),
+        json!({
+            "step_index": 7,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-20T00:10:08Z",
+            "content": "진행하겠습니다."
+        }),
+    ];
+
+    let full_path = write_antigravity_session_logs(&store, cid, &compact, Some(&full));
+
+    let roots = SourceRoots {
+        antigravity: vec![store.clone()],
+        ..Default::default()
+    };
+    let opts = ParseOptions::default();
+    let cands = discover_all(&roots, None, &opts).unwrap();
+    assert_eq!(cands.len(), 1);
+    assert_eq!(cands[0].fs_path, full_path);
+
+    let ParseOutcome::Session(s) = parse_candidate(&cands[0], &opts).unwrap() else {
+        panic!("expected antigravity session");
+    };
+    assert_eq!(s.agent, AgentKind::Antigravity);
+    assert_eq!(s.session_id, cid);
+    assert_eq!(s.title.as_deref(), Some("Antigravity Parser Design"));
+    assert_eq!(s.cwd.as_deref(), Some("/Users/a/my proj"));
+    assert_eq!(s.started_at.as_deref(), Some("2026-12-20T00:10:00Z"));
+    assert_eq!(s.ended_at.as_deref(), Some("2026-12-20T00:10:08Z"));
+    assert!(!s.is_subagent);
+
+    let got: Vec<_> = s.turns.iter().map(|t| (t.role, t.text.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            (Role::User, "antigravity_alpha 질문입니다."),
+            (Role::Assistant, "antigravity_alpha 답변 본문입니다."),
+            (
+                Role::User,
+                "Comments on artifact URI: file:///tmp/plan.md\n\nApproved this plan."
+            ),
+            (Role::Assistant, "진행하겠습니다."),
+        ]
+    );
+
+    let mirror = render_mirror(&s).content;
+    for noise in [
+        "COMPACT_TRUNCATED_USER",
+        "COMPACT_TRUNCATED_ASSISTANT",
+        "AGY_VOICE_INSTRUCTIONS_NOISE",
+        "AGY_METADATA_NOISE",
+        "AGY_META2_NOISE",
+        "AGY_SETTINGS_NOISE",
+        "AGY_THINKING_ONLY_NOISE",
+        "AGY_FINAL_THINKING_NOISE",
+        "AGY_TOOLCALL_NOISE",
+        "AGY_TOOLRESULT_NOISE",
+        "AGY_SYSTEM_MESSAGE_NOISE",
+        "AGY_CHECKPOINT_NOISE",
+        "<USER_REQUEST>",
+        "</USER_REQUEST>",
+    ] {
+        assert!(!mirror.contains(noise), "{noise} leaked into mirror");
+    }
+
+    let raw = extract_raw_trace(
+        AgentKind::Antigravity,
+        &s.source_path,
+        &s.turns[1].source_offset,
+        0,
+    )
+    .unwrap();
+    assert!(raw.contains("AGY_FINAL_THINKING_NOISE"));
+    assert!(raw.contains("antigravity_alpha 답변 본문입니다."));
+}
+
+#[test]
+fn antigravity_skips_subagents_and_ephemeral_cwds_unless_opted_in() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join(".gemini").join("antigravity-cli");
+    std::fs::create_dir_all(&store).unwrap();
+    let main_id = "aaaa0000-0000-0000-0000-000000000001";
+    let sub_summary_id = "aaaa0000-0000-0000-0000-000000000002";
+    let sub_fallback_id = "aaaa0000-0000-0000-0000-000000000003";
+    let tmp_id = "aaaa0000-0000-0000-0000-000000000004";
+
+    create_antigravity_summaries_db(
+        &store,
+        &[
+            (
+                main_id,
+                "Main CLI Session",
+                r#"["file:///Users/a/repo"]"#,
+                "",
+                0,
+                "2026-12-20 02:00:00+00:00",
+            ),
+            (
+                sub_summary_id,
+                "",
+                r#"["file:///Users/a/repo"]"#,
+                main_id,
+                1,
+                "2026-12-20 02:01:00+00:00",
+            ),
+            (
+                tmp_id,
+                "Tmp scratch",
+                r#"["file:///tmp/agy-test"]"#,
+                "",
+                0,
+                "2026-12-20 02:02:00+00:00",
+            ),
+        ],
+    );
+
+    let main_lines = vec![
+        json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-20T02:00:00Z", "content": "<USER_REQUEST>\nmain prompt\n</USER_REQUEST>"}),
+        json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T02:00:05Z", "content": "main reply"}),
+    ];
+    let sub_lines = vec![
+        json!({"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-12-20T02:01:00Z", "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user."}),
+        json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T02:01:05Z", "content": "subagent summary reply"}),
+    ];
+    let tmp_lines = vec![
+        json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-20T02:02:00Z", "content": "<USER_REQUEST>\ntmp prompt\n</USER_REQUEST>"}),
+        json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T02:02:05Z", "content": "tmp reply"}),
+    ];
+
+    write_antigravity_session_logs(&store, main_id, &main_lines, None);
+    write_antigravity_session_logs(&store, sub_summary_id, &sub_lines, None);
+    write_antigravity_session_logs(&store, sub_fallback_id, &sub_lines, None);
+    write_antigravity_session_logs(&store, tmp_id, &tmp_lines, None);
+
+    let roots = SourceRoots {
+        antigravity: vec![store],
+        ..Default::default()
+    };
+
+    let default_opts = ParseOptions::default();
+    let default_sessions: Vec<_> = discover_all(&roots, None, &default_opts)
+        .unwrap()
+        .iter()
+        .filter_map(|c| match parse_candidate(c, &default_opts).unwrap() {
+            ParseOutcome::Session(s) => Some(s),
+            ParseOutcome::Skipped { .. } => None,
+        })
+        .collect();
+    assert_eq!(default_sessions.len(), 1);
+    assert_eq!(default_sessions[0].session_id, main_id);
+
+    let all_opts = ParseOptions {
+        include_subagents: true,
+        include_ephemeral: true,
+    };
+    let all_sessions: Vec<_> = discover_all(&roots, None, &all_opts)
+        .unwrap()
+        .iter()
+        .filter_map(|c| match parse_candidate(c, &all_opts).unwrap() {
+            ParseOutcome::Session(s) => Some(s),
+            ParseOutcome::Skipped { .. } => None,
+        })
+        .collect();
+    assert_eq!(all_sessions.len(), 4);
+    let sub_summary = all_sessions
+        .iter()
+        .find(|s| s.session_id == sub_summary_id)
+        .unwrap();
+    assert!(sub_summary.is_subagent);
+    assert_eq!(sub_summary.parent_session_id.as_deref(), Some(main_id));
+    let sub_fallback = all_sessions
+        .iter()
+        .find(|s| s.session_id == sub_fallback_id)
+        .unwrap();
+    assert!(sub_fallback.is_subagent);
+}
+
+#[test]
+fn antigravity_prefix_stable_mirror_flexible_roots_and_auto_detect() {
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join(".gemini").join("antigravity");
+    let cid = "bbbb0000-0000-0000-0000-000000000001";
+    let mut lines = vec![
+        json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-20T03:00:00Z", "content": "<USER_REQUEST>\nfirst turn\n</USER_REQUEST>"}),
+        json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T03:00:05Z", "content": "first reply"}),
+    ];
+    let log_path = write_antigravity_session_logs(&store, cid, &lines, Some(&lines));
+
+    let opts = ParseOptions::default();
+    let roots_for = |root: std::path::PathBuf| SourceRoots {
+        antigravity: vec![root],
+        ..Default::default()
+    };
+    for root in [
+        store.clone(),
+        store.join("brain"),
+        store.join("brain").join(cid),
+        log_path.clone(),
+    ] {
+        let cands = discover_all(&roots_for(root.clone()), None, &opts).unwrap();
+        assert_eq!(cands.len(), 1, "root {}", root.display());
+    }
+
+    let cands_before = discover_all(&roots_for(store.clone()), None, &opts).unwrap();
+    let ParseOutcome::Session(before) = parse_candidate(&cands_before[0], &opts).unwrap() else {
+        panic!("expected session before append");
+    };
+    let mirror_before = render_mirror(&before).content;
+
+    lines.push(json!({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-12-20T03:01:00Z", "content": "<USER_REQUEST>\nsecond turn\n</USER_REQUEST>"}));
+    lines.push(json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-20T03:01:05Z", "content": "second reply"}));
+    write_antigravity_session_logs(&store, cid, &lines, Some(&lines));
+
+    let cands_after = discover_all(&roots_for(store.clone()), None, &opts).unwrap();
+    let ParseOutcome::Session(after) = parse_candidate(&cands_after[0], &opts).unwrap() else {
+        panic!("expected session after append");
+    };
+    let mirror_after = render_mirror(&after).content;
+    assert!(
+        mirror_after.starts_with(&mirror_before),
+        "appended turns broke mirror prefix stability"
+    );
+
+    assert_eq!(
+        AgentKind::parse_name("antigravity"),
+        Some(AgentKind::Antigravity)
+    );
+    assert_eq!(AgentKind::parse_name("agy"), Some(AgentKind::Antigravity));
+    assert_eq!(
+        AgentKind::parse_name("google-antigravity"),
+        Some(AgentKind::Antigravity)
+    );
+    assert_eq!(
+        AgentKind::parse_name("antigravity-cli"),
+        Some(AgentKind::Antigravity)
+    );
+
+    let cfg = wombat::config::RuntimeConfig::load(wombat::config::ConfigOverrides {
+        data_dir: Some(dir.path().join("data")),
+        config_path: None,
+        minsync_binary: None,
+        embedder: None,
+        chunker: None,
+        include_subagents: false,
+        include_ephemeral: false,
+        source_overrides: vec![(None, store.clone())],
+    })
+    .unwrap();
+    assert_eq!(cfg.roots.antigravity, vec![store]);
+    assert!(cfg.roots.gemini.is_empty());
+}
