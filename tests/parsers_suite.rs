@@ -4116,3 +4116,372 @@ fn antigravity_prefix_stable_mirror_flexible_roots_and_auto_detect() {
     assert_eq!(cfg.roots.antigravity, vec![store]);
     assert!(cfg.roots.gemini.is_empty());
 }
+
+#[test]
+fn dazzi_parses_user_requests_strips_wrappers_and_tooluse_progress_and_reads_chat_title() {
+    let dir = TempDir::new().unwrap();
+    let app_dir = dir.path().join("@autorag").join("app");
+    let sessions_dir = app_dir.join("chat-sessions");
+    let history_dir = app_dir.join("chat-history");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    std::fs::create_dir_all(&history_dir).unwrap();
+
+    let sid = "01a2a275-52fd-754b-82b9-add0079a2f1c";
+    let chat_id = "chat-uuid-001";
+    let filename = format!("2026-12-23T10-32-07-678Z_{sid}.jsonl");
+    let session_path = sessions_dir.join(&filename);
+
+    std::fs::write(
+        sessions_dir.join("index.json"),
+        json!({ "version": 1, "chats": { chat_id: filename } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        history_dir.join("chats.json"),
+        json!([
+            { "id": chat_id, "title": "런칭비디오 레퍼런스 정리" }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+
+    write_jsonl_lines(
+        &session_path,
+        &[
+            json!({
+                "type": "session",
+                "id": sid,
+                "cwd": "/Users/alice/.autorag/workspace",
+                "timestamp": "2026-12-23T10:32:07.678Z"
+            }),
+            json!({
+                "type": "custom",
+                "customType": "autorag.user-request",
+                "timestamp": "2026-12-23T10:32:08.000Z",
+                "data": { "text": "런칭비디오 자료 어디 있어?", "kind": "request" }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:08.100Z",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "text",
+                        "text": "Query: 런칭비디오 자료 어디 있어?\n\nGoal: provide the best complete, immediate first answer you can.\nDAZZI_WRAPPER_NOISE_NEVER_INDEX"
+                    }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:09.000Z",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "toolUse",
+                    "content": [
+                        { "type": "thinking", "thinking": "DAZZI_THINKING_NOISE_NEVER_INDEX" },
+                        { "type": "text", "text": "DAZZI_PROGRESS_NARRATION_NEVER_INDEX" },
+                        { "type": "toolCall", "id": "tc-1", "name": "read", "arguments": { "path": "/tmp/x" } }
+                    ]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:10.000Z",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "tc-1",
+                    "content": [{ "type": "text", "text": "DAZZI_TOOLRESULT_NOISE_NEVER_INDEX" }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:12.000Z",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [
+                        { "type": "thinking", "thinking": "DAZZI_FINAL_THINKING_NOISE" },
+                        { "type": "text", "text": "런칭비디오 자료는 Documents/Artifacts에 있습니다." }
+                    ]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:13.000Z",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "text",
+                        "text": "Original query: 런칭비디오 자료 어디 있어?\n\nThe user has ALREADY received this immediate first answer.\nDAZZI_VERIFY_WRAPPER_NOISE"
+                    }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:32:15.000Z",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [{ "type": "text", "text": "추가 확인 완료: 총 3개 파일이 확인되었습니다." }]
+                }
+            }),
+            json!({
+                "type": "custom",
+                "customType": "autorag.user-request",
+                "timestamp": "2026-12-23T10:33:00.000Z",
+                "data": { "text": "그 중 최신 파일만 보여줘", "kind": "request" }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:33:00.050Z",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "그 중 최신 파일만 보여줘" }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-23T10:33:05.000Z",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [{ "type": "text", "text": "최신 파일은 launch-v3.md입니다." }]
+                }
+            }),
+        ],
+    );
+
+    let roots = SourceRoots {
+        dazzi: vec![app_dir.clone()],
+        ..Default::default()
+    };
+    let opts = ParseOptions::default();
+    let cands = discover_all(&roots, None, &opts).unwrap();
+    assert_eq!(cands.len(), 1);
+    let ParseOutcome::Session(s) = parse_candidate(&cands[0], &opts).unwrap() else {
+        panic!("expected dazzi session");
+    };
+    assert_eq!(s.agent, AgentKind::Dazzi);
+    assert_eq!(s.session_id, sid);
+    assert_eq!(s.title.as_deref(), Some("런칭비디오 레퍼런스 정리"));
+    assert_eq!(s.cwd.as_deref(), Some("/Users/alice/.autorag/workspace"));
+
+    let summary: Vec<(Role, &str)> = s.turns.iter().map(|t| (t.role, t.text.as_str())).collect();
+    assert_eq!(
+        summary,
+        vec![
+            (Role::User, "런칭비디오 자료 어디 있어?"),
+            (
+                Role::Assistant,
+                "런칭비디오 자료는 Documents/Artifacts에 있습니다."
+            ),
+            (
+                Role::Assistant,
+                "추가 확인 완료: 총 3개 파일이 확인되었습니다."
+            ),
+            (Role::User, "그 중 최신 파일만 보여줘"),
+            (Role::Assistant, "최신 파일은 launch-v3.md입니다."),
+        ]
+    );
+
+    let mirror = render_mirror(&s).content;
+    for noise in [
+        "DAZZI_WRAPPER_NOISE_NEVER_INDEX",
+        "DAZZI_THINKING_NOISE_NEVER_INDEX",
+        "DAZZI_PROGRESS_NARRATION_NEVER_INDEX",
+        "DAZZI_TOOLRESULT_NOISE_NEVER_INDEX",
+        "DAZZI_FINAL_THINKING_NOISE",
+        "DAZZI_VERIFY_WRAPPER_NOISE",
+    ] {
+        assert!(!mirror.contains(noise), "mirror leaked {noise}");
+    }
+
+    assert!(matches!(
+        s.turns[0].source_offset,
+        SourceOffset::Lines {
+            start_line: 2,
+            end_line: 2
+        }
+    ));
+    let raw = extract_raw_trace(
+        AgentKind::Dazzi,
+        &s.source_path,
+        &s.turns[1].source_offset,
+        2,
+    )
+    .unwrap();
+    assert!(raw.contains("DAZZI_TOOLRESULT_NOISE_NEVER_INDEX"));
+}
+
+#[test]
+fn dazzi_unwraps_legacy_sessions_and_skips_faux_and_temp_cwds_unless_opted_in() {
+    let dir = TempDir::new().unwrap();
+    let sessions_dir = dir.path().join("chat-sessions");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+
+    write_jsonl_lines(
+        &sessions_dir.join("2026-12-04T14-45-34-553Z_legacy-01.jsonl"),
+        &[
+            json!({"type": "session", "id": "legacy-01", "cwd": "/Users/alice/.autorag/workspace"}),
+            json!({
+                "type": "message",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "text",
+                        "text": "Answer this original query immediately: 사업자등록증 PDF 어디 있어?\n\nBaseline retrieval evidence\n[1] noise"
+                    }]
+                }
+            }),
+            json!({
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "Documents/tax/biz.pdf에 있습니다."}]
+                }
+            }),
+            json!({
+                "type": "message",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "Original query: 사업자등록증 PDF 어디 있어?\n\nVerify against sources."}]
+                }
+            }),
+            json!({
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "검증 완료: 경로 동일합니다."}]
+                }
+            }),
+        ],
+    );
+
+    write_jsonl_lines(
+        &sessions_dir.join("2026-12-04T15-00-00-000Z_faux-02.jsonl"),
+        &[
+            json!({"type": "session", "id": "faux-02", "cwd": "/Users/alice/.autorag/workspace"}),
+            json!({"type": "model_change", "provider": "faux", "modelId": "test"}),
+            json!({"type": "custom", "customType": "autorag.user-request", "data": {"text": "test", "kind": "request"}}),
+            json!({"type": "message", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "ok"}]}}),
+        ],
+    );
+
+    write_jsonl_lines(
+        &sessions_dir.join("2026-12-04T15-05-00-000Z_tmp-03.jsonl"),
+        &[
+            json!({"type": "session", "id": "tmp-03", "cwd": "/tmp/autorag-test-123"}),
+            json!({"type": "custom", "customType": "autorag.user-request", "data": {"text": "ephemeral", "kind": "request"}}),
+            json!({"type": "message", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "ok"}]}}),
+        ],
+    );
+
+    let roots = SourceRoots {
+        dazzi: vec![sessions_dir],
+        ..Default::default()
+    };
+    let default_opts = ParseOptions::default();
+    let cands = discover_all(&roots, None, &default_opts).unwrap();
+    let kept: Vec<_> = cands
+        .iter()
+        .filter_map(|c| match parse_candidate(c, &default_opts).unwrap() {
+            ParseOutcome::Session(s) => Some((s.session_id, s.turns)),
+            ParseOutcome::Skipped { .. } => None,
+        })
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0, "legacy-01");
+    assert_eq!(kept[0].1[0].text, "사업자등록증 PDF 어디 있어?");
+    assert_eq!(kept[0].1.len(), 3);
+
+    let all_opts = ParseOptions {
+        include_ephemeral: true,
+        include_subagents: false,
+    };
+    let all_kept: Vec<_> = discover_all(&roots, None, &all_opts)
+        .unwrap()
+        .iter()
+        .filter_map(|c| match parse_candidate(c, &all_opts).unwrap() {
+            ParseOutcome::Session(s) => Some(s.session_id),
+            ParseOutcome::Skipped { .. } => None,
+        })
+        .collect();
+    assert_eq!(all_kept.len(), 3);
+}
+
+#[test]
+fn dazzi_prefix_stable_mirror_flexible_roots_and_auto_detect() {
+    let dir = TempDir::new().unwrap();
+    let sessions_dir = dir.path().join("Dazzi").join("chat-sessions");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    let session_path = sessions_dir.join("2026-12-23T01-00-00-000Z_dazzi-prefix-1.jsonl");
+
+    let mut lines = vec![
+        json!({"type": "session", "id": "dazzi-prefix-1", "cwd": "/Users/alice/.autorag/workspace", "timestamp": "2026-12-23T01:00:00.000Z"}),
+        json!({"type": "custom", "customType": "autorag.user-request", "timestamp": "2026-12-23T01:00:01.000Z", "data": {"text": "첫 질문", "kind": "request"}}),
+        json!({"type": "message", "timestamp": "2026-12-23T01:00:02.000Z", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "첫 답변"}]}}),
+    ];
+    write_jsonl_lines(&session_path, &lines);
+
+    let opts = ParseOptions::default();
+    let ParseOutcome::Session(before) = parse_candidate(
+        &discover_all(
+            &SourceRoots {
+                dazzi: vec![sessions_dir.clone()],
+                ..Default::default()
+            },
+            None,
+            &opts,
+        )
+        .unwrap()[0],
+        &opts,
+    )
+    .unwrap() else {
+        panic!("expected before session");
+    };
+    let mirror_before = render_mirror(&before).content;
+
+    lines.push(json!({"type": "custom", "customType": "autorag.user-request", "timestamp": "2026-12-23T01:01:00.000Z", "data": {"text": "둘째 질문", "kind": "request"}}));
+    lines.push(json!({"type": "message", "timestamp": "2026-12-23T01:01:05.000Z", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "둘째 답변"}]}}));
+    write_jsonl_lines(&session_path, &lines);
+
+    let ParseOutcome::Session(after) = parse_candidate(
+        &discover_all(
+            &SourceRoots {
+                dazzi: vec![dir.path().join("Dazzi")],
+                ..Default::default()
+            },
+            None,
+            &opts,
+        )
+        .unwrap()[0],
+        &opts,
+    )
+    .unwrap() else {
+        panic!("expected after session");
+    };
+    let mirror_after = render_mirror(&after).content;
+    assert!(
+        mirror_after.starts_with(&mirror_before),
+        "appended dazzi turns broke mirror prefix stability"
+    );
+
+    assert_eq!(AgentKind::parse_name("dazzi"), Some(AgentKind::Dazzi));
+    assert_eq!(AgentKind::parse_name("dazzi-app"), Some(AgentKind::Dazzi));
+    assert_eq!(AgentKind::parse_name("autorag"), Some(AgentKind::Dazzi));
+
+    let cfg = wombat::config::RuntimeConfig::load(wombat::config::ConfigOverrides {
+        data_dir: Some(dir.path().join("data")),
+        config_path: None,
+        minsync_binary: None,
+        embedder: None,
+        chunker: None,
+        include_subagents: false,
+        include_ephemeral: false,
+        source_overrides: vec![(None, sessions_dir.clone())],
+    })
+    .unwrap();
+    assert_eq!(cfg.roots.dazzi, vec![sessions_dir]);
+}

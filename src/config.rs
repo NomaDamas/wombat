@@ -64,6 +64,8 @@ pub struct SourcesConfig {
     pub gemini: Option<Vec<PathBuf>>,
     #[serde(default)]
     pub antigravity: Option<Vec<PathBuf>>,
+    #[serde(default)]
+    pub dazzi: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +167,7 @@ impl RuntimeConfig {
                     Some(AgentKind::Kilo) => explicit.kilo.push(path),
                     Some(AgentKind::Gemini) => explicit.gemini.push(path),
                     Some(AgentKind::Antigravity) => explicit.antigravity.push(path),
+                    Some(AgentKind::Dazzi) => explicit.dazzi.push(path),
                     None => attach_auto_detected_source(&mut explicit, &path),
                 }
             }
@@ -234,6 +237,9 @@ impl RuntimeConfig {
             if let Some(v) = file_cfg.sources.antigravity {
                 base.antigravity = v;
             }
+            if let Some(v) = file_cfg.sources.dazzi {
+                base.dazzi = v;
+            }
             base
         };
 
@@ -258,6 +264,7 @@ impl RuntimeConfig {
         roots.kilo.sort();
         roots.gemini.sort();
         roots.antigravity.sort();
+        roots.dazzi.sort();
 
         Ok(Self {
             data_dir,
@@ -332,6 +339,8 @@ fn attach_auto_detected_source(roots: &mut SourceRoots, path: &Path) {
         roots.omp.push(path.to_path_buf());
     } else if s.contains(".pi") || s.contains("/pi") {
         roots.pi.push(path.to_path_buf());
+    } else if s.contains("dazzi") || s.contains("chat-sessions") || s.contains("@autorag") {
+        roots.dazzi.push(path.to_path_buf());
     } else if path.join("storage").is_dir() {
         roots.opencode.push(path.to_path_buf());
     } else {
