@@ -458,7 +458,7 @@ pub fn strip_injected_system_blocks(raw: &str) -> String {
     cur.trim().to_string()
 }
 
-pub fn open_live_sqlite(db_path: &Path) -> Result<rusqlite::Connection> {
+pub fn open_live_sqlite(db_path: &Path) -> Result<ReadonlySqlite> {
     if let Ok(conn) = rusqlite::Connection::open_with_flags(
         db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -467,9 +467,9 @@ pub fn open_live_sqlite(db_path: &Path) -> Result<rusqlite::Connection> {
             .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
             .is_ok()
     {
-        return Ok(conn);
+        return Ok(ReadonlySqlite { conn, _snap: None });
     }
-    Ok(open_readonly_sqlite(db_path)?.conn)
+    open_readonly_sqlite(db_path)
 }
 
 pub struct TempSnapshotDir(PathBuf);
@@ -485,28 +485,15 @@ pub struct ReadonlySqlite {
     _snap: Option<TempSnapshotDir>,
 }
 
-pub fn open_readonly_sqlite(db_path: &Path) -> Result<ReadonlySqlite> {
-    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
-    let has_wal = std::fs::metadata(&wal_path)
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
+impl std::ops::Deref for ReadonlySqlite {
+    type Target = rusqlite::Connection;
 
-    if !has_wal {
-        let uri = format!("file:{}?immutable=1", db_path.display());
-        let conn = rusqlite::Connection::open_with_flags(
-            uri,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-        )
-        .or_else(|_| {
-            rusqlite::Connection::open_with_flags(
-                db_path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )
-        })
-        .with_context(|| format!("failed opening sqlite {}", db_path.display()))?;
-        return Ok(ReadonlySqlite { conn, _snap: None });
+    fn deref(&self) -> &Self::Target {
+        &self.conn
     }
+}
 
+fn open_sqlite_snapshot(db_path: &Path) -> Result<ReadonlySqlite> {
     let nonce = std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -517,15 +504,56 @@ pub fn open_readonly_sqlite(db_path: &Path) -> Result<ReadonlySqlite> {
     let snap_guard = TempSnapshotDir(snap_dir.clone());
     let dst_db = snap_dir.join("db.sqlite");
     std::fs::copy(db_path, &dst_db)?;
-    let _ = std::fs::copy(&wal_path, snap_dir.join("db.sqlite-wal"));
+    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
+    if wal_path.is_file() {
+        let _ = std::fs::copy(&wal_path, snap_dir.join("db.sqlite-wal"));
+    }
     let shm_path = PathBuf::from(format!("{}-shm", db_path.display()));
     if shm_path.is_file() {
         let _ = std::fs::copy(&shm_path, snap_dir.join("db.sqlite-shm"));
     }
+    let journal_path = PathBuf::from(format!("{}-journal", db_path.display()));
+    if journal_path.is_file() {
+        let _ = std::fs::copy(&journal_path, snap_dir.join("db.sqlite-journal"));
+    }
     let conn = rusqlite::Connection::open(&dst_db)
         .with_context(|| format!("failed opening snapshot sqlite {}", dst_db.display()))?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
     Ok(ReadonlySqlite {
         conn,
         _snap: Some(snap_guard),
     })
+}
+
+pub fn open_readonly_sqlite(db_path: &Path) -> Result<ReadonlySqlite> {
+    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
+    let has_wal = std::fs::metadata(&wal_path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+
+    if !has_wal {
+        let uri = format!("file:{}?immutable=1", db_path.display());
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+            uri,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        ) && conn.busy_timeout(std::time::Duration::from_secs(5)).is_ok()
+            && conn
+                .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+                .is_ok()
+        {
+            return Ok(ReadonlySqlite { conn, _snap: None });
+        }
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) && conn.busy_timeout(std::time::Duration::from_secs(5)).is_ok()
+            && conn
+                .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+                .is_ok()
+        {
+            return Ok(ReadonlySqlite { conn, _snap: None });
+        }
+    }
+
+    open_sqlite_snapshot(db_path)
 }

@@ -1,9 +1,49 @@
 use crate::mirror::MirrorTurnSpan;
 use crate::model::{AgentKind, ParsedSession, Role, SourceOffset};
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY_DEADLINE: Duration = Duration::from_secs(30);
+const RETRY_INITIAL_DELAY: Duration = Duration::from_millis(10);
+const RETRY_MAX_DELAY: Duration = Duration::from_millis(250);
+
+fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
+    matches!(
+        err.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
+}
+
+fn retry_on_busy<T, F>(mut op: F) -> rusqlite::Result<T>
+where
+    F: FnMut() -> rusqlite::Result<T>,
+{
+    let deadline = Instant::now() + RETRY_DEADLINE;
+    let mut delay = RETRY_INITIAL_DELAY;
+    loop {
+        match op() {
+            Ok(val) => return Ok(val),
+            Err(err) if is_sqlite_busy(&err) && Instant::now() < deadline => {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(RETRY_MAX_DELAY);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn has_schema_tables(conn: &Connection) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'turns', 'chunks')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count == 3)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogSession {
@@ -46,61 +86,97 @@ impl Catalog {
         }
         let conn = Connection::open(path)
             .with_context(|| format!("failed to open catalog db {}", path.display()))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)
+            .with_context(|| format!("failed setting busy_timeout on {}", path.display()))?;
+        let current_mode: String =
+            retry_on_busy(|| conn.pragma_query_value(None, "journal_mode", |r| r.get(0)))
+                .with_context(|| format!("failed querying journal_mode on {}", path.display()))?;
+        if !current_mode.eq_ignore_ascii_case("wal") {
+            retry_on_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))
+                .with_context(|| format!("failed enabling WAL mode on {}", path.display()))?;
+        }
+        retry_on_busy(|| conn.pragma_update(None, "synchronous", "NORMAL"))
+            .with_context(|| format!("failed setting synchronous pragma on {}", path.display()))?;
+        retry_on_busy(|| conn.pragma_update(None, "foreign_keys", "ON"))
+            .with_context(|| format!("failed enabling foreign_keys on {}", path.display()))?;
         let catalog = Self { conn };
-        catalog.init_schema()?;
+        catalog
+            .init_schema()
+            .with_context(|| format!("failed initializing catalog schema {}", path.display()))?;
         Ok(catalog)
     }
 
+    pub fn open_readonly(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("failed to open catalog db read-only {}", path.display()))?;
+        conn.busy_timeout(BUSY_TIMEOUT)
+            .with_context(|| format!("failed setting busy_timeout on {}", path.display()))?;
+        let _ = conn.pragma_update(None, "query_only", "ON");
+        let ready = retry_on_busy(|| has_schema_tables(&conn))
+            .with_context(|| format!("failed checking schema on {}", path.display()))?;
+        if !ready {
+            return Ok(None);
+        }
+        Ok(Some(Self { conn }))
+    }
+
     fn init_schema(&self) -> Result<()> {
-        self.conn.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS sessions (
-                catalog_key      TEXT PRIMARY KEY,
-                item_key         TEXT NOT NULL UNIQUE,
-                agent            TEXT NOT NULL,
-                session_id       TEXT NOT NULL,
-                source_path      TEXT NOT NULL,
-                mirror_rel_path  TEXT NOT NULL UNIQUE,
-                cwd              TEXT,
-                title            TEXT NOT NULL,
-                started_at       TEXT,
-                ended_at         TEXT,
-                turn_count       INTEGER NOT NULL,
-                mirror_sha256    TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
-            CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions(agent);
-            CREATE INDEX IF NOT EXISTS idx_sessions_mirror_path ON sessions(mirror_rel_path);
+        if retry_on_busy(|| has_schema_tables(&self.conn))? {
+            return Ok(());
+        }
+        retry_on_busy(|| {
+            self.conn.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS sessions (
+                    catalog_key      TEXT PRIMARY KEY,
+                    item_key         TEXT NOT NULL UNIQUE,
+                    agent            TEXT NOT NULL,
+                    session_id       TEXT NOT NULL,
+                    source_path      TEXT NOT NULL,
+                    mirror_rel_path  TEXT NOT NULL UNIQUE,
+                    cwd              TEXT,
+                    title            TEXT NOT NULL,
+                    started_at       TEXT,
+                    ended_at         TEXT,
+                    turn_count       INTEGER NOT NULL,
+                    mirror_sha256    TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_agent ON sessions(agent);
+                CREATE INDEX IF NOT EXISTS idx_sessions_mirror_path ON sessions(mirror_rel_path);
 
-            CREATE TABLE IF NOT EXISTS turns (
-                catalog_key        TEXT NOT NULL REFERENCES sessions(catalog_key) ON DELETE CASCADE,
-                turn_index         INTEGER NOT NULL,
-                role               TEXT NOT NULL,
-                timestamp          TEXT,
-                source_offset_json TEXT NOT NULL,
-                mirror_start_byte  INTEGER NOT NULL,
-                mirror_end_byte    INTEGER NOT NULL,
-                mirror_start_line  INTEGER NOT NULL,
-                mirror_end_line    INTEGER NOT NULL,
-                text               TEXT NOT NULL,
-                PRIMARY KEY (catalog_key, turn_index)
-            );
+                CREATE TABLE IF NOT EXISTS turns (
+                    catalog_key        TEXT NOT NULL REFERENCES sessions(catalog_key) ON DELETE CASCADE,
+                    turn_index         INTEGER NOT NULL,
+                    role               TEXT NOT NULL,
+                    timestamp          TEXT,
+                    source_offset_json TEXT NOT NULL,
+                    mirror_start_byte  INTEGER NOT NULL,
+                    mirror_end_byte    INTEGER NOT NULL,
+                    mirror_start_line  INTEGER NOT NULL,
+                    mirror_end_line    INTEGER NOT NULL,
+                    text               TEXT NOT NULL,
+                    PRIMARY KEY (catalog_key, turn_index)
+                );
 
-            CREATE TABLE IF NOT EXISTS chunks (
-                chunk_id        TEXT PRIMARY KEY,
-                catalog_key     TEXT NOT NULL,
-                mirror_rel_path TEXT NOT NULL,
-                start_turn      INTEGER NOT NULL,
-                end_turn        INTEGER NOT NULL,
-                text            TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_chunks_catalog_key ON chunks(catalog_key);
-            ",
-        )?;
+                CREATE TABLE IF NOT EXISTS chunks (
+                    chunk_id        TEXT PRIMARY KEY,
+                    catalog_key     TEXT NOT NULL,
+                    mirror_rel_path TEXT NOT NULL,
+                    start_turn      INTEGER NOT NULL,
+                    end_turn        INTEGER NOT NULL,
+                    text            TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_chunks_catalog_key ON chunks(catalog_key);
+                ",
+            )
+        })?;
         Ok(())
     }
 
@@ -112,7 +188,9 @@ impl Catalog {
         mirror_sha256: &str,
         turn_spans: &[MirrorTurnSpan],
     ) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let catalog_key = session.catalog_key();
         let title = session.display_title();
 
