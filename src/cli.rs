@@ -414,8 +414,10 @@ pub fn run(cli: Cli) -> Result<()> {
                 ),
                 None => None,
             };
-            let catalog = Catalog::open(&cfg.catalog_path)?;
-            let sessions = catalog.list_sessions(agent, args.limit)?;
+            let sessions = match Catalog::open_readonly(&cfg.catalog_path)? {
+                Some(catalog) => catalog.list_sessions(agent, args.limit)?,
+                None => Vec::new(),
+            };
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&sessions)?);
             } else {

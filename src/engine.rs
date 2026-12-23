@@ -149,8 +149,10 @@ pub struct ParentWindow {
 pub fn run_doctor(cfg: &RuntimeConfig) -> Result<DoctorReport> {
     let ms = cfg.minsync_config();
     let semver = ms.check_version()?;
-    let catalog = Catalog::open(&cfg.catalog_path)?;
-    let (indexed_sessions, indexed_turns) = catalog.count_sessions_and_turns()?;
+    let (indexed_sessions, indexed_turns) = match Catalog::open_readonly(&cfg.catalog_path)? {
+        Some(catalog) => catalog.count_sessions_and_turns()?,
+        None => (0, 0),
+    };
     let minsync_state = ms
         .status()
         .ok()
@@ -187,7 +189,53 @@ pub struct SyncOptions {
     pub also_index: bool,
 }
 
+struct SyncLockGuard(std::fs::File);
+
+impl Drop for SyncLockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn acquire_sync_lock(data_dir: &Path) -> Result<SyncLockGuard> {
+    std::fs::create_dir_all(data_dir)
+        .with_context(|| format!("failed to create data dir {}", data_dir.display()))?;
+    let lock_path = data_dir.join("sync.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("failed opening sync lock {}", lock_path.display()))?;
+    file.lock()
+        .with_context(|| format!("failed locking {}", lock_path.display()))?;
+    Ok(SyncLockGuard(file))
+}
+
+fn write_mirror_atomic(abs_out: &Path, content: &str) -> Result<()> {
+    let parent = abs_out.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let file_name = abs_out
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mirror.md");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.{}.{nonce}.tmp", std::process::id()));
+    std::fs::write(&tmp, content)
+        .with_context(|| format!("failed writing mirror temp {}", tmp.display()))?;
+    if let Err(err) = std::fs::rename(&tmp, abs_out) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("failed writing mirror {}", abs_out.display()));
+    }
+    Ok(())
+}
+
 pub fn run_sync(cfg: &RuntimeConfig, opts: &SyncOptions) -> Result<SyncReport> {
+    let _sync_lock = acquire_sync_lock(&cfg.data_dir)?;
     std::fs::create_dir_all(&cfg.mirror_dir)?;
     let ms = cfg.minsync_config();
     ms.check_version()?;
@@ -276,12 +324,7 @@ pub fn run_sync(cfg: &RuntimeConfig, opts: &SyncOptions) -> Result<SyncReport> {
                         }
 
                         if need_write {
-                            if let Some(parent) = abs_out.parent() {
-                                std::fs::create_dir_all(parent)?;
-                            }
-                            std::fs::write(&abs_out, &rendered.content).with_context(|| {
-                                format!("failed writing mirror {}", abs_out.display())
-                            })?;
+                            write_mirror_atomic(&abs_out, &rendered.content)?;
                             written += 1;
                         } else {
                             unchanged_mirror += 1;
@@ -352,7 +395,7 @@ pub fn run_index(cfg: &RuntimeConfig, full: bool) -> Result<IndexReport> {
     let sync_res = ms.sync(full, true)?;
     let mut report = IndexReport::from(sync_res);
     if report.chunk_count == 0
-        && let Ok(cat) = Catalog::open(&cfg.catalog_path)
+        && let Ok(Some(cat)) = Catalog::open_readonly(&cfg.catalog_path)
         && let Ok((_, turns)) = cat.count_sessions_and_turns()
     {
         report.chunk_count = turns;
@@ -514,7 +557,8 @@ fn enrich_hit(
 }
 
 pub fn run_chunk_get(cfg: &RuntimeConfig, chunk_id: &str) -> Result<ChunkInspect> {
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?
+        .ok_or_else(|| anyhow!("unknown chunk_id {chunk_id:?} (search first or re-run index)"))?;
     let recorded = catalog
         .get_chunk(chunk_id)?
         .ok_or_else(|| anyhow!("unknown chunk_id {chunk_id:?} (search first or re-run index)"))?;
@@ -549,7 +593,8 @@ pub fn run_chunk_context(
     window: usize,
 ) -> Result<ChunkContextResponse> {
     let chunk = run_chunk_get(cfg, chunk_id)?;
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?
+        .ok_or_else(|| anyhow!("session {} missing from catalog", chunk.parent_id))?;
     let turns = catalog.get_turns(&chunk.parent_id)?;
     let prev_lo = chunk.start_turn.saturating_sub(window).max(1);
     let previous: Vec<CatalogTurn> = turns
@@ -574,7 +619,8 @@ pub fn run_chunk_context(
 
 pub fn run_chunk_parent(cfg: &RuntimeConfig, chunk_id: &str) -> Result<Vec<ParentWindow>> {
     let chunk = run_chunk_get(cfg, chunk_id)?;
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?
+        .ok_or_else(|| anyhow!("session {} not found", chunk.parent_id))?;
     let session = catalog
         .resolve_session(&chunk.parent_id)?
         .ok_or_else(|| anyhow!("session {} not found", chunk.parent_id))?;
@@ -603,7 +649,8 @@ pub fn run_show_session(
     selector: &str,
     turn_filter: Option<usize>,
 ) -> Result<SessionDetail> {
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?
+        .ok_or_else(|| anyhow!("session {selector:?} not found"))?;
     let session = catalog
         .resolve_session(selector)?
         .ok_or_else(|| anyhow!("session {selector:?} not found"))?;
@@ -631,7 +678,8 @@ pub fn run_trace(
     turn_index: Option<usize>,
     context_lines: u64,
 ) -> Result<TraceDetail> {
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?
+        .ok_or_else(|| anyhow!("session {selector:?} not found"))?;
     let session = catalog
         .resolve_session(selector)?
         .ok_or_else(|| anyhow!("session {selector:?} not found"))?;

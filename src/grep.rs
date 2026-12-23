@@ -125,14 +125,14 @@ pub fn run_grep(cfg: &RuntimeConfig, params: &GrepParams<'_>) -> Result<Vec<Grep
         return Ok(Vec::new());
     }
 
-    let catalog = Catalog::open(&cfg.catalog_path)?;
+    let catalog = Catalog::open_readonly(&cfg.catalog_path)?;
     let mut file_cache: HashMap<String, Option<SessionFileInfo>> = HashMap::new();
     let mut out = Vec::with_capacity(params.limit.min(raw_matches.len()));
 
     for raw in raw_matches {
         let info = file_cache
             .entry(raw.rel_path.clone())
-            .or_insert_with(|| load_session_info(&cfg.mirror_dir, &catalog, &raw.rel_path));
+            .or_insert_with(|| load_session_info(&cfg.mirror_dir, catalog.as_ref(), &raw.rel_path));
         let Some(info) = info.as_ref() else {
             continue;
         };
@@ -222,14 +222,16 @@ struct SessionFileInfo {
 
 fn load_session_info(
     mirror_dir: &Path,
-    catalog: &Catalog,
+    catalog: Option<&Catalog>,
     rel_path: &str,
 ) -> Option<SessionFileInfo> {
     let abs = mirror_dir.join(Path::new(rel_path));
     let content = std::fs::read_to_string(&abs).ok()?;
     let lines: Vec<String> = content.lines().map(ToString::to_string).collect();
 
-    if let Ok(Some(s)) = catalog.get_by_mirror_path(rel_path) {
+    if let Some(catalog) = catalog
+        && let Ok(Some(s)) = catalog.get_by_mirror_path(rel_path)
+    {
         let spans = catalog.get_turn_spans(&s.catalog_key).unwrap_or_default();
         return Some(SessionFileInfo {
             catalog_key: s.catalog_key,

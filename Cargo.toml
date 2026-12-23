@@ -2,7 +2,7 @@
 name = "wombat-sessions"
 version = "0.1.6"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Search your coding-agent session history (Codex, Claude Code, OpenCode, pi, omp, Hermes, Aside, Gemini CLI, Kilo Code, Qwen Code, Crush, Copilot CLI, Continue CLI, iFlow CLI, CodeBuddy, Aider, Mistral Vibe, Goose, Droid, Kiro, Antigravity) with MinSync SPLADE + dense retrieval"
 license = "MIT"
 repository = "https://github.com/NomaDamas/wombat"

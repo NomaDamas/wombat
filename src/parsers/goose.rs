@@ -6,7 +6,7 @@ use crate::parsers::{
     ParseOptions, ParseOutcome, open_live_sqlite, push_turn_dedup, strip_injected_system_blocks,
 };
 use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use rusqlite::params;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -212,7 +212,7 @@ pub fn extract_raw_item(source_path: &str, item_id: &str) -> Result<String> {
     let (db_str, sid) = source_path
         .rsplit_once('#')
         .context("goose source path has no #<session id>")?;
-    let conn: Connection = open_live_sqlite(Path::new(db_str))?;
+    let conn = open_live_sqlite(Path::new(db_str))?;
     let id: i64 = item_id.parse().context("goose item id is not a number")?;
     let role: String = conn.query_row(
         "SELECT role FROM messages WHERE session_id = ?1 AND id = ?2",
