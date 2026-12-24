@@ -2119,3 +2119,164 @@ fn cli_end_to_end_antigravity_source() {
             .contains("AGY_E2E_TOOLCALL_NEVER_INDEX")
     );
 }
+
+#[test]
+fn cli_end_to_end_dazzi_source() {
+    if !minsync_available() {
+        return;
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let data_dir = tmp.path().join("wombat-data");
+    let app_dir = tmp.path().join("@autorag").join("app");
+    let sessions_dir = app_dir.join("chat-sessions");
+    let history_dir = app_dir.join("chat-history");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    std::fs::create_dir_all(&history_dir).unwrap();
+
+    let sid = "01a2dazzi-e2e-0001";
+    let chat_id = "dazzi-chat-e2e-1";
+    let filename = format!("2026-12-23T12-00-00-000Z_{sid}.jsonl");
+    std::fs::write(
+        sessions_dir.join("index.json"),
+        json!({ "version": 1, "chats": { chat_id: filename } }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        history_dir.join("chats.json"),
+        json!([{ "id": chat_id, "title": "Dazzi E2E Memory Chat" }]).to_string(),
+    )
+    .unwrap();
+
+    let lines = [
+        json!({
+            "type": "session",
+            "id": sid,
+            "cwd": "/Users/alice/.autorag/workspace",
+            "timestamp": "2026-12-23T12:00:00.000Z"
+        }),
+        json!({
+            "type": "custom",
+            "customType": "autorag.user-request",
+            "timestamp": "2026-12-23T12:00:01.000Z",
+            "data": { "text": "dazzi_cobalt_token 프로젝트 결재선은 누구야?", "kind": "request" }
+        }),
+        json!({
+            "type": "message",
+            "timestamp": "2026-12-23T12:00:01.100Z",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": "Query: dazzi_cobalt_token 프로젝트 결재선은 누구야?\n\nDAZZI_E2E_WRAPPER_NEVER_INDEX" }]
+            }
+        }),
+        json!({
+            "type": "message",
+            "timestamp": "2026-12-23T12:00:02.000Z",
+            "message": {
+                "role": "assistant",
+                "stopReason": "toolUse",
+                "content": [
+                    { "type": "thinking", "thinking": "DAZZI_E2E_THINKING_NEVER_INDEX" },
+                    { "type": "text", "text": "DAZZI_E2E_PROGRESS_NEVER_INDEX" },
+                    { "type": "toolCall", "id": "tc-e2e", "name": "read", "arguments": { "path": "/docs/a.md" } }
+                ]
+            }
+        }),
+        json!({
+            "type": "message",
+            "timestamp": "2026-12-23T12:00:04.000Z",
+            "message": {
+                "role": "assistant",
+                "stopReason": "stop",
+                "content": [{ "type": "text", "text": "dazzi_cobalt_token 결재선은 운영팀장 김철수입니다." }]
+            }
+        }),
+    ];
+    std::fs::write(
+        sessions_dir.join(&filename),
+        lines
+            .iter()
+            .map(|l| serde_json::to_string(l).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let run = |args: &[&str]| -> Vec<u8> {
+        let mut cmd = wombat_cmd();
+        cmd.args([
+            "--data-dir",
+            data_dir.to_str().unwrap(),
+            "--embedder",
+            "none",
+            "--source",
+            &format!("dazzi={}", app_dir.display()),
+        ]);
+        cmd.args(args);
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "wombat {:?} failed: stderr={}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    let synced: Value =
+        serde_json::from_slice(&run(&["sync", "--agent", "dazzi", "--index", "--json"])).unwrap();
+    assert_eq!(synced["total_sessions"], 1);
+    assert_eq!(synced["written"], 1);
+    assert_eq!(synced["failed"], 0);
+
+    let search = |q: &str| -> Vec<Value> {
+        serde_json::from_slice(&run(&[
+            "search", "--mode", "keyword", "--agent", "dazzi", "--json", q,
+        ]))
+        .unwrap()
+    };
+
+    let hits = search("dazzi_cobalt_token");
+    assert!(
+        !hits.is_empty(),
+        "expected search hit for dazzi_cobalt_token"
+    );
+    assert_eq!(hits[0]["agent"], "dazzi");
+    assert_eq!(hits[0]["session_id"], sid);
+    assert_eq!(hits[0]["title"], "Dazzi E2E Memory Chat");
+
+    for noise in [
+        "DAZZI_E2E_WRAPPER_NEVER_INDEX",
+        "DAZZI_E2E_THINKING_NEVER_INDEX",
+        "DAZZI_E2E_PROGRESS_NEVER_INDEX",
+    ] {
+        assert!(
+            search(noise)
+                .iter()
+                .all(|h| !h["content"].as_str().unwrap().contains(noise)),
+            "{noise} was indexed"
+        );
+    }
+
+    let grepped: Value =
+        serde_json::from_slice(&run(&["grep", "--agent", "dazzi", "--json", "김철수"])).unwrap();
+    assert!(!grepped.as_array().unwrap().is_empty());
+
+    let trace: Value = serde_json::from_slice(&run(&[
+        "trace",
+        &format!("dazzi:{sid}"),
+        "--turn",
+        "2",
+        "--context",
+        "2",
+        "--json",
+    ]))
+    .unwrap();
+    assert!(
+        trace["raw_trace"]
+            .as_str()
+            .unwrap()
+            .contains("DAZZI_E2E_PROGRESS_NEVER_INDEX")
+    );
+}

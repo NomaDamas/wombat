@@ -7,6 +7,7 @@ pub mod codex;
 pub mod continue_cli;
 pub mod copilot;
 pub mod crush;
+pub mod dazzi;
 pub mod droid;
 pub mod gemini;
 pub mod goose;
@@ -25,7 +26,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-pub const PARSER_FINGERPRINT: &str = "wombat-parsers-v9";
+pub const PARSER_FINGERPRINT: &str = "wombat-parsers-v10";
 
 #[derive(Debug, Clone, Default)]
 pub struct ParseOptions {
@@ -62,6 +63,7 @@ pub struct SourceRoots {
     pub kilo: Vec<PathBuf>,
     pub gemini: Vec<PathBuf>,
     pub antigravity: Vec<PathBuf>,
+    pub dazzi: Vec<PathBuf>,
 }
 
 impl SourceRoots {
@@ -173,6 +175,31 @@ impl SourceRoots {
                 &mut roots.omp,
                 h.join(".omp").join("agent").join("sessions"),
             );
+
+            if let Some(dazzi_sessions) = std::env::var_os("DAZZI_SESSIONS_DIR") {
+                push_if_exists(&mut roots.dazzi, PathBuf::from(dazzi_sessions));
+            } else if let Some(dazzi_home) = std::env::var_os("DAZZI_HOME") {
+                push_if_exists(&mut roots.dazzi, PathBuf::from(dazzi_home));
+            } else {
+                let dazzi_base = if cfg!(target_os = "macos") {
+                    h.join("Library").join("Application Support")
+                } else if cfg!(target_os = "windows") {
+                    std::env::var_os("APPDATA")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| h.join("AppData").join("Roaming"))
+                } else {
+                    std::env::var_os("XDG_CONFIG_HOME")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| h.join(".config"))
+                };
+                for rel in [
+                    "@autorag/app/chat-sessions",
+                    "Dazzi/chat-sessions",
+                    "Dazzi Preview/chat-sessions",
+                ] {
+                    push_if_exists(&mut roots.dazzi, dazzi_base.join(rel));
+                }
+            }
         }
         roots
     }
@@ -200,6 +227,7 @@ impl SourceRoots {
             AgentKind::Kilo => &self.kilo,
             AgentKind::Gemini => &self.gemini,
             AgentKind::Antigravity => &self.antigravity,
+            AgentKind::Dazzi => &self.dazzi,
         }
     }
 }
@@ -252,6 +280,7 @@ pub fn discover_all(
                 AgentKind::Kilo => opencode::discover_kilo(root, opts)?,
                 AgentKind::Gemini => gemini::discover(root, opts)?,
                 AgentKind::Antigravity => antigravity::discover(root, opts)?,
+                AgentKind::Dazzi => dazzi::discover(root, opts)?,
             };
             out.extend(discovered);
         }
@@ -283,6 +312,7 @@ pub fn parse_candidate(candidate: &SourceCandidate, opts: &ParseOptions) -> Resu
         AgentKind::Qwen => qwen::parse_file(&candidate.fs_path, opts),
         AgentKind::Gemini => gemini::parse_file(&candidate.fs_path, opts),
         AgentKind::Antigravity => antigravity::parse_candidate(candidate, opts),
+        AgentKind::Dazzi => dazzi::parse_file(&candidate.fs_path, opts),
     }
 }
 
