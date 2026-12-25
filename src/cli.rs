@@ -351,14 +351,21 @@ pub fn run(cli: Cli) -> Result<()> {
                         .map(|o| o.compact_label())
                         .collect::<Vec<_>>()
                         .join(",");
+                    let sent_at = h
+                        .started_at
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|ts| format!(" | {ts}"))
+                        .unwrap_or_default();
                     println!(
-                        "{}. [{:.4}] {} ({}) turns {}..={} [src:{}]",
+                        "{}. [{:.4}] {} ({}) turns {}..={}{} [src:{}]",
                         i + 1,
                         h.score,
                         h.catalog_key,
                         h.title,
                         h.start_turn,
                         h.end_turn,
+                        sent_at,
                         offsets_label
                     );
                     println!("   source: {}", h.source_path);
@@ -396,9 +403,15 @@ pub fn run(cli: Cli) -> Result<()> {
                 println!("No matches found.");
             } else {
                 for h in &hits {
+                    let sent_at = h
+                        .started_at
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|ts| format!(" | {ts}"))
+                        .unwrap_or_default();
                     println!(
-                        "{} ({}) turn {} L{}",
-                        h.catalog_key, h.title, h.turn_index, h.line_number
+                        "{} ({}) turn {} L{}{}",
+                        h.catalog_key, h.title, h.turn_index, h.line_number, sent_at
                     );
                     for line in h.snippet.lines() {
                         println!("   {line}");
